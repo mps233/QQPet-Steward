@@ -730,3 +730,112 @@ export interface AdvData {
 export const fetchAdventure = (date?: string): Promise<AdvData> =>
   getJSON<AdvData>(`/api/adventure${date ? `?date=${encodeURIComponent(date)}` : ''}`)
 
+// ------------------------------------------------------------------ 实时画面（scrcpy-server + WebRTC）
+
+export interface PreviewStatus {
+  installed: boolean
+  bridgeRunning?: boolean
+  serverRunning: boolean
+  signalingUrl?: string
+  deviceId?: string
+  address?: string
+  width?: number
+  height?: number
+  captureBackend?: string
+  viewers?: number
+  startedAt?: string
+  devices?: string[]
+  serverVersion?: string
+  maxSize?: number
+  maxFps?: number
+  bitRate?: number
+  reason?: string
+}
+
+export interface PreviewStartOptions {
+  maxSize?: number
+  maxFps?: number
+  bitRate?: number
+  address?: string
+}
+
+export async function fetchPreviewStatus(): Promise<PreviewStatus> {
+  const res = await getJSON<{ ok: boolean; data?: PreviewStatus; error?: string }>('/api/preview/status')
+  if (!res.ok || !res.data) {
+    throw new Error(res.error || '无法获取实时画面状态')
+  }
+  return res.data
+}
+
+export async function startPreview(options: PreviewStartOptions = {}): Promise<PreviewStatus> {
+  const c = readConnection()
+  const r = await fetch(apiUrl('/api/preview/start', c.server), {
+    method: 'POST',
+    cache: 'no-store',
+    credentials: c.server ? 'omit' : 'same-origin',
+    headers: {
+      'Content-Type': 'application/json',
+      ...(c.token ? { Authorization: `Bearer ${c.token}` } : {}),
+    },
+    body: JSON.stringify(options),
+  })
+  const payload = (await r.json().catch(() => null)) as { ok?: boolean; data?: PreviewStatus; error?: string; msg?: string } | null
+  if (!r.ok || !payload?.ok || !payload.data) {
+    throw new Error(payload?.error || payload?.msg || `启动实时画面失败 (HTTP ${r.status})`)
+  }
+  return payload.data
+}
+
+export async function stopPreview(): Promise<void> {
+  const c = readConnection()
+  await fetch(apiUrl('/api/preview/stop', c.server), {
+    method: 'POST',
+    cache: 'no-store',
+    credentials: c.server ? 'omit' : 'same-origin',
+    headers: {
+      'Content-Type': 'application/json',
+      ...(c.token ? { Authorization: `Bearer ${c.token}` } : {}),
+    },
+    body: '{}',
+  })
+}
+
+export async function sendPreviewKeyevent(keycode: number): Promise<{ ok: boolean; via?: string; error?: string }> {
+  const c = readConnection()
+  const r = await fetch(apiUrl('/api/preview/keyevent', c.server), {
+    method: 'POST',
+    cache: 'no-store',
+    credentials: c.server ? 'omit' : 'same-origin',
+    headers: {
+      'Content-Type': 'application/json',
+      ...(c.token ? { Authorization: `Bearer ${c.token}` } : {}),
+    },
+    body: JSON.stringify({ keycode }),
+  })
+  const payload = (await r.json().catch(() => null)) as { ok?: boolean; via?: string; error?: string; msg?: string } | null
+  if (!r.ok || !payload?.ok) {
+    throw new Error(payload?.error || payload?.msg || `按键发送失败 (HTTP ${r.status})`)
+  }
+  return { ok: true, via: payload.via }
+}
+
+export async function fetchSignalingLoginToken(httpBase: string, signal?: AbortSignal): Promise<string> {
+  const c = readConnection()
+  const r = await fetch(`${httpBase}/api/login`, {
+    method: 'POST',
+    cache: 'no-store',
+    credentials: c.server ? 'omit' : 'same-origin',
+    headers: c.token ? { Authorization: `Bearer ${c.token}` } : {},
+    signal,
+  })
+  if (!r.ok) {
+    const payload = (await r.json().catch(() => null)) as { error?: string; msg?: string } | null
+    throw new Error(payload?.error || payload?.msg || `信令认证失败 (HTTP ${r.status})`)
+  }
+  const data = (await r.json().catch(() => null)) as { token?: string } | null
+  if (typeof data?.token !== 'string' || !data.token.trim()) {
+    throw new Error('信令服务返回了无效凭证')
+  }
+  return data.token
+}
+

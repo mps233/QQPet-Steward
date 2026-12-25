@@ -66,8 +66,10 @@ files = {
     desktop / "QQPetRuntime.spec", desktop / "requirements-build.txt",
     desktop / "scripts/build-runtime.sh", desktop / "tauri.conf.json", adb.resolve(),
 }
-for relative in ("src", "scenarios", "web/dist", "static", "resources/minitouch", "resources/frida-server"):
+for relative in ("src", "scenarios", "web/dist", "static", "resources/minitouch", "resources/frida-server", "resources/scrcpy", "resources/preview-bridge"):
     folder = root / relative
+    if not folder.is_dir():
+        continue
     files.update(path for path in folder.rglob("*") if path.is_file()
                  and "__pycache__" not in path.parts
                  and (relative not in ("src", "scenarios") or path.suffix == ".py"))

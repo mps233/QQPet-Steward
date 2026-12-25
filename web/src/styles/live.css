@@ -1,24 +1,21 @@
-/* ---------- 实时画面页：定时截图 ----------
+/* ---------- 实时画面页：紧凑单顶栏 + 无黑边大画幅舞台 + 单行控制底栏 ----------
    结构见 components/LivePage.tsx：
-   .shotbody（撑满内页剩余高度）→ .shotstage（深色舞台 + 截图模糊成环境光）
-   → .shotmeta（拍摄时间/刷新节奏）→ .shotactions（刷新/原图）。
+   .shothead（单行顶栏：返回 + 关闭/快照/实时 + 状态胶囊）
+   → .shotbody（撑满内页剩余高度）
+     → .shotstage（透明居中容器，画面自带精致机身描边，无两侧大黑边）
+     → .shotdock（单行底栏：返回/主页/多任务 + 画质弹层 + 全屏）。
 
-   两个不能动的地方：
-   1. #phoneShot 的 max-height 依赖 .shotscreen 的 absolute+inset 给出确定高度
-      （高度链），改成普通流会退化成"按宽度定高、竖向撑出屏幕"。
-   2. 居中一律用 flex，不用 position:absolute + translate —— 带 transform 的
-      内容在 iOS PWA 上会按低分辨率栅格化（FRONTEND_PITFALLS 第三节）。 */
+   两条红线（web/FRONTEND_PITFALLS.md）：
+   1. main section[data-page='shot'] 必须显式 height:100%，保证 .shotstage 的
+      absolute+inset 高度链不断裂。
+   2. 居中一律用 flex，不用 position:absolute + translate（iOS PWA 糊字）；
+      .shotvideo 的 touch-action:none 必须静态声明。 */
 
-/* 暖色底：跟总览/职业树的宠物主题一致，替换内页默认的冷灰 #F2F2F7。
-   特异性 (0,2,2) 与 app.css 的内页基础规则相同，靠 live.css 后 import 胜出。 */
 main section[data-page='shot']:not([data-page='main']) {
   background:
     radial-gradient(120% 70% at 50% 0%, #FFF9EF 0%, rgba(255, 249, 239, 0) 62%),
     linear-gradient(180deg, #F8EEDC 0%, #F2E1C6 100%);
   padding-bottom: 0;
-  /* ⚠️ 显式 height:100% —— app.css 内页基础规则改成 height:auto 后，
-     这个页面的 .shotbody{flex:1} 需要父级有确定高度才能把舞台撑满一屏
-     （见本文件头第 1 条）。 */
   height: 100%;
 }
 .shotpage {
@@ -26,12 +23,78 @@ main section[data-page='shot']:not([data-page='main']) {
   flex-direction: column;
   gap: 0;
 }
-.shotpage .navhead {
-  background: rgba(255, 250, 241, 0.9);
+
+/* 紧凑单行顶栏：左返回、中模式、右状态 */
+.shotpage .navhead.shothead {
+  height: 44px;
+  padding: 0 10px;
+  justify-content: space-between;
+  gap: 8px;
+  background: rgba(255, 250, 241, 0.88);
   border-bottom: 1px solid rgba(114, 57, 0, 0.08);
 }
-.shotpage .navhead .navtitle {
+
+.shotseg {
+  display: inline-flex;
+  align-items: center;
+  padding: 2.5px;
+  border-radius: 10px;
+  background: rgba(114, 57, 0, 0.08);
+  border: 1px solid rgba(114, 57, 0, 0.07);
+  gap: 2px;
+}
+.shotseg-btn {
+  border: 0;
+  background: transparent;
+  color: var(--sub);
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1;
+  padding: 6px 10px;
+  border-radius: 8px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 0.14s ease, color 0.14s ease, box-shadow 0.14s ease;
+  -webkit-tap-highlight-color: transparent;
+}
+.shotseg-btn.active {
+  background: #fffaf1;
   color: var(--strong);
+  box-shadow: 0 1px 4px rgba(90, 52, 18, 0.12);
+}
+
+.shotpill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  padding: 4px 8px;
+  border-radius: 999px;
+  background: rgba(255, 250, 241, 0.78);
+  border: 1px solid rgba(114, 57, 0, 0.1);
+  color: var(--text);
+  font-size: 11px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  flex: none;
+}
+.shotpill-dot {
+  width: 6px;
+  height: 6px;
+  flex: none;
+  border-radius: 50%;
+  background: rgba(122, 90, 40, 0.45);
+}
+.shotpill.ok .shotpill-dot {
+  background: var(--ok);
+  box-shadow: 0 0 0 2.5px rgba(100, 201, 0, 0.18);
+  animation: shotpulse 2.4s ease-in-out infinite;
+}
+.shotpill.warn .shotpill-dot {
+  background: var(--warn);
+  box-shadow: 0 0 0 2.5px rgba(255, 128, 0, 0.18);
 }
 
 .shotbody {
@@ -39,116 +102,127 @@ main section[data-page='shot']:not([data-page='main']) {
   min-height: 0;
   display: flex;
   flex-direction: column;
-  gap: 10px;
-  padding: 12px 14px calc(14px + env(safe-area-inset-bottom, 0px));
+  gap: 6px;
+  padding: 6px 8px calc(8px + env(safe-area-inset-bottom, 0px));
 }
 
-/* 舞台：深棕底，截图的模糊放大版垫在后面当环境光 */
+/* 舞台：去掉铺满全宽的大黑盒，让竖屏机身直接居中占满全部可用高度 */
 .shotstage {
   position: relative;
   flex: 1;
   min-height: 0;
-  /* The stage is a flex item with a large-height child. Without an explicit
-     width, Chromium can let the child's scroll width participate in layout
-     (observed at 900px: 765px screen inside a 692px stage). */
   width: 100%;
   box-sizing: border-box;
-  border-radius: 24px;
-  /* Keep the intentional ambient bleed inside the rounded stage. */
-  overflow: hidden;
-  overflow: clip;
-  isolation: isolate;
-  background: radial-gradient(120% 80% at 50% 0%, #5a443c 0%, #2c201c 55%, #18110f 100%);
-  box-shadow:
-    inset 0 0 0 1px rgba(255, 255, 255, 0.07),
-    0 18px 38px rgba(90, 52, 18, 0.22);
-}
-.shotambient {
-  position: absolute;
-  inset: -28px;
-  z-index: 0;
-  background-position: center;
-  background-size: cover;
-  filter: blur(28px) saturate(1.25) brightness(0.82);
-  opacity: 0.5;
-  transform: scale(1.12);
-  pointer-events: none;
-}
-/* 暗角：压住环境光边缘，让中间的手机画面更聚焦 */
-.shotstage::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-  z-index: 1;
-  pointer-events: none;
-  background:
-    radial-gradient(80% 60% at 50% 45%, rgba(0, 0, 0, 0) 45%, rgba(0, 0, 0, 0.36) 100%),
-    linear-gradient(
-      180deg,
-      rgba(0, 0, 0, 0.16) 0%,
-      rgba(0, 0, 0, 0) 22%,
-      rgba(0, 0, 0, 0) 78%,
-      rgba(0, 0, 0, 0.3) 100%
-    );
+  overflow: visible;
 }
 
 .shotscreen {
   position: absolute;
   inset: 0;
-  z-index: 2;
   width: 100%;
   height: 100%;
   box-sizing: border-box;
-  /* This is an interaction overlay, not a scroller. `clip` (unlike `hidden`)
-     cannot become a scroll container, so intrinsic image bounds never leak
-     into an inner scrollWidth. .shotstage still provides the rounded clip. */
   overflow: visible;
-  overflow: clip;
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 12px;
+  padding: 2px 0;
   line-height: 0;
-  text-decoration: none;
   -webkit-tap-highlight-color: transparent;
 }
-#phoneShot {
-  /* 必须显式定位压到环境光之上：.shotambient 是 z-index:0 的定位元素，
-     未定位的图片按绘制顺序会被它盖住（表现为整张截图糊一层）。 */
+
+/* 实时视频层：touch-action 必须静态声明，紧贴画面内容不留黑边 */
+.shotvideo {
+  position: absolute;
+  z-index: 3;
+  max-width: 100%;
+  max-height: 100%;
+  width: auto;
+  height: auto;
+  object-fit: contain;
+  border-radius: 18px;
+  background: #0b0908;
+  opacity: 0;
+  pointer-events: none;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.shotvideo.live {
+  position: relative;
+  opacity: 1;
+  pointer-events: auto;
+  cursor: pointer;
+  box-shadow:
+    0 0 0 2.5px rgba(42, 29, 22, 0.88),
+    0 12px 28px rgba(90, 52, 18, 0.24);
+}
+
+.shotposter-wrap {
   position: relative;
   z-index: 2;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  max-width: 100%;
+  max-height: 100%;
+  height: 100%;
+}
+
+#phoneShot {
+  position: relative;
   display: block;
   width: auto;
   height: auto;
-  /* Use the content box explicitly (the parent has 12px padding). Leaving
-     max-* at 100% lets the image ratio participate in scrollWidth on
-     Chromium, even though the visible pixels are centered and inside. */
-  max-width: calc(100% - 24px);
-  max-height: calc(100% - 24px);
-  /* The screenshot is deliberately fit inside the stage; its intrinsic
-     dimensions must not create a scrollable width. */
+  max-width: 100%;
+  max-height: 100%;
   contain: layout paint;
   object-fit: contain;
-  border-radius: 16px;
+  border-radius: 18px;
   background: #0b0908;
+  pointer-events: none;
+  user-select: none;
   box-shadow:
-    0 10px 28px rgba(0, 0, 0, 0.5),
-    0 0 0 1px rgba(255, 255, 255, 0.08);
+    0 0 0 2.5px rgba(42, 29, 22, 0.88),
+    0 12px 28px rgba(90, 52, 18, 0.24);
 }
 
-/* 加载中 / 连不上：舞台中央，仍用 flex 居中 */
-.shotempty {
+.shothint-wrap {
   position: absolute;
-  inset: 0;
-  z-index: 2;
+  left: 0;
+  right: 0;
+  bottom: 12px;
+  z-index: 4;
+  display: flex;
+  justify-content: center;
+  pointer-events: none;
+}
+.shothint {
+  padding: 5px 11px;
+  border-radius: 999px;
+  background: rgba(24, 17, 15, 0.74);
+  color: #fff4e2;
+  font-size: 11.5px;
+  line-height: 1.3;
+}
+
+/* 无画面时的居中竖屏卡片（不铺满宽当大黑墙） */
+.shotempty {
+  width: min(100%, 300px);
+  height: min(100%, 540px);
+  border-radius: 22px;
+  background: radial-gradient(120% 80% at 50% 0%, #5a443c 0%, #2c201c 55%, #18110f 100%);
+  box-shadow:
+    inset 0 0 0 1px rgba(255, 255, 255, 0.08),
+    0 14px 32px rgba(90, 52, 18, 0.2);
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
   gap: 8px;
-  padding: 24px;
+  padding: 20px;
+  box-sizing: border-box;
   text-align: center;
-  /* .shotscreen 的 line-height:0 是给图片去基线的，文字在空态里必须恢复正常 */
   line-height: 1.4;
 }
 .shotspin {
@@ -160,28 +234,54 @@ main section[data-page='shot']:not([data-page='main']) {
   animation: shotspin 0.9s linear infinite;
 }
 .shotempty-t {
-  font-size: 13px;
+  font-size: 13.5px;
   font-weight: 600;
   color: #fff4e2;
 }
 .shotempty-s {
+  max-width: 240px;
   font-size: 11.5px;
-  line-height: 1.4;
-  color: rgba(255, 244, 226, 0.62);
+  line-height: 1.45;
+  color: rgba(255, 244, 226, 0.68);
+  word-break: break-word;
 }
 .shotempty.failed .shotempty-t {
   color: #ffd9a8;
 }
+.shotempty-acts {
+  display: flex;
+  gap: 8px;
+  margin-top: 6px;
+}
+.shotmini {
+  height: 34px;
+  padding: 0 14px;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 244, 226, 0.22);
+  background: rgba(255, 255, 255, 0.12);
+  color: #fff4e2;
+  font-family: inherit;
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.shotmini.primary {
+  border-color: transparent;
+  background: linear-gradient(180deg, #ffb33a 0%, #ff990f 100%);
+  color: #5a2d00;
+}
 
-/* 底部进度条：一轮 15 秒走满，换图时由 key={url} 重新挂载重跑 */
+/* 快照 10 秒倒计时条 */
 .shotprogress {
   position: absolute;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  z-index: 3;
+  left: 14px;
+  right: 14px;
+  bottom: 4px;
+  z-index: 4;
   height: 3px;
-  background: rgba(255, 255, 255, 0.12);
+  border-radius: 999px;
+  overflow: hidden;
+  background: rgba(255, 255, 255, 0.16);
   pointer-events: none;
 }
 .shotprogress::after {
@@ -190,107 +290,217 @@ main section[data-page='shot']:not([data-page='main']) {
   inset: 0;
   background: linear-gradient(90deg, #ffc15a, #ff990f);
   transform-origin: left center;
-  animation: shotfill 15s linear forwards;
+  animation: shotfill 10s linear forwards;
 }
 
-.shotmeta {
+/* 单行控制底栏：导航键 + 画质弹层 + 全屏 */
+.shotdock {
   flex: none;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
-  padding: 0 5px;
-  font-size: 11.5px;
-  line-height: 1.35;
+  gap: 6px;
+  padding: 4px 6px;
+  border-radius: 14px;
+  background: rgba(255, 250, 241, 0.82);
+  border: 1px solid rgba(114, 57, 0, 0.1);
+  box-shadow: 0 2px 8px rgba(90, 52, 18, 0.06);
 }
-.shotstamp {
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-  color: var(--text);
-  font-weight: 600;
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-}
-.shotdot {
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: var(--ok);
-  box-shadow: 0 0 0 3px rgba(100, 201, 0, 0.16);
-  animation: shotpulse 2.4s ease-in-out infinite;
-}
-.shotdot.stale {
-  background: var(--warn);
-  box-shadow: 0 0 0 3px rgba(255, 128, 0, 0.16);
-  animation: none;
-}
-.shotcycle {
-  min-width: 0;
-  color: var(--sub);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.shotcycle.stale {
-  color: #9a5b00;
-}
-
-.shotactions {
-  flex: none;
+.shotdock-keys,
+.shotdock-right {
   display: flex;
-  gap: 10px;
+  align-items: center;
+  gap: 4px;
 }
-.shotbtn {
-  height: 44px;
+.shotdock-btn {
+  height: 32px;
+  padding: 0 9px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  padding: 0 20px;
-  border: 1px solid rgba(114, 57, 0, 0.14);
-  border-radius: 14px;
-  background: rgba(255, 255, 255, 0.72);
+  gap: 4px;
+  border: 1px solid transparent;
+  border-radius: 9px;
+  background: transparent;
   color: var(--strong);
   font-family: inherit;
-  font-size: 14px;
+  font-size: 12px;
   font-weight: 600;
   line-height: 1;
-  letter-spacing: 0.01em;
   text-decoration: none;
   cursor: pointer;
-  box-shadow: 0 1px 2px rgba(90, 52, 18, 0.06);
-  transition:
-    transform 0.12s ease,
-    opacity 0.12s ease;
+  white-space: nowrap;
   -webkit-tap-highlight-color: transparent;
 }
-.shotbtn:active {
-  transform: scale(0.98);
-  opacity: 0.85;
+.shotdock-btn:hover,
+.shotdock-btn.active {
+  background: rgba(114, 57, 0, 0.08);
 }
-.shotbtn.primary {
+.shotdock-btn:active {
+  transform: scale(0.96);
+}
+.shotdock-btn.icon-only {
+  width: 32px;
+  padding: 0;
+}
+.shotdock-btn.accent {
+  background: linear-gradient(180deg, #ffb33a 0%, #ff990f 100%);
+  color: #5a2d00;
+}
+.shotcaret {
+  font-size: 10px;
+  opacity: 0.72;
+}
+
+/* 画质选择浮层：向上展开，不占常驻高度，不用 translate */
+.shotqpop-anchor {
+  position: relative;
+}
+.shotqpop {
+  position: absolute;
+  right: 0;
+  bottom: calc(100% + 8px);
+  z-index: 20;
+  min-width: 158px;
+  padding: 4px;
+  border-radius: 12px;
+  background: rgba(255, 250, 241, 0.98);
+  border: 1px solid rgba(114, 57, 0, 0.14);
+  box-shadow: 0 10px 26px rgba(90, 52, 18, 0.2);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.shotqpop-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 10px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--strong);
+  font-family: inherit;
+  font-size: 12.5px;
+  cursor: pointer;
+  text-align: left;
+  white-space: nowrap;
+}
+.shotqpop-item:hover {
+  background: rgba(114, 57, 0, 0.06);
+}
+.shotqpop-item.active {
+  background: rgba(255, 153, 15, 0.16);
+  color: #5a2d00;
+}
+.shotqpop-name {
+  font-weight: 600;
+}
+.shotqpop-spec {
+  font-size: 11px;
+  color: var(--sub);
+  font-variant-numeric: tabular-nums;
+}
+
+/* 极窄屏（≤360px）导航键隐藏文字只留图标，避免底栏拥挤 */
+@media (max-width: 360px) {
+  .shotdock-keys .shotdock-lbl {
+    display: none;
+  }
+  .shotdock-keys .shotdock-btn {
+    width: 34px;
+    padding: 0;
+  }
+}
+
+/* 错误提示条 */
+.shoterr {
+  flex: none;
+  padding: 5px 10px;
+  border: 1px solid rgba(255, 153, 15, 0.24);
+  border-radius: 10px;
+  background: rgba(255, 153, 15, 0.14);
+  color: #8a4a00;
+  font-size: 11.5px;
+  line-height: 1.4;
+  word-break: break-word;
+}
+
+/* 全屏沉浸层 */
+.shotimm {
+  position: fixed;
+  inset: 0;
+  z-index: 9999;
+  background: #090807;
+  display: flex;
+  flex-direction: column;
+  padding: env(safe-area-inset-top, 0px) 0 env(safe-area-inset-bottom, 0px);
+}
+.shotimm-stage {
   flex: 1;
+  min-height: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  padding: 6px;
+}
+.shotimm-video,
+.shotimm-img {
+  max-width: 100%;
+  max-height: 100%;
+  width: auto;
+  height: auto;
+  object-fit: contain;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.shotimm-video:not(.live) {
+  display: none;
+}
+.shotimm-stage[data-rot='90'] .shotimm-video,
+.shotimm-stage[data-rot='90'] .shotimm-img {
+  transform: rotate(90deg);
+  max-width: 82vh;
+  max-height: 92vw;
+}
+.shotimm-stage[data-rot='270'] .shotimm-video,
+.shotimm-stage[data-rot='270'] .shotimm-img {
+  transform: rotate(-90deg);
+  max-width: 82vh;
+  max-height: 92vw;
+}
+.shotimm-bar {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 8px 12px;
+  background: rgba(20, 16, 14, 0.9);
+  border-top: 1px solid rgba(255, 255, 255, 0.1);
+}
+.shotimm-btn {
+  height: 36px;
+  padding: 0 12px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(255, 255, 255, 0.1);
+  color: #fff4e2;
+  font-family: inherit;
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.shotimm-btn.exit {
   border-color: transparent;
   background: linear-gradient(180deg, #ffb33a 0%, #ff990f 100%);
   color: #5a2d00;
-  box-shadow: 0 8px 18px rgba(255, 153, 15, 0.28);
-}
-
-/* 有旧画面但本轮失败时，错误原因单独一行，最多两行 */
-.shoterr {
-  flex: none;
-  padding: 7px 11px;
-  border: 1px solid rgba(255, 153, 15, 0.24);
-  border-radius: 12px;
-  background: rgba(255, 153, 15, 0.14);
-  color: #8a4a00;
-  font-size: 11px;
-  line-height: 1.5;
-  word-break: break-all;
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
 }
 
 @keyframes shotspin {
@@ -301,10 +511,10 @@ main section[data-page='shot']:not([data-page='main']) {
 @keyframes shotpulse {
   0%,
   100% {
-    box-shadow: 0 0 0 3px rgba(100, 201, 0, 0.16);
+    box-shadow: 0 0 0 2.5px rgba(100, 201, 0, 0.18);
   }
   50% {
-    box-shadow: 0 0 0 5px rgba(100, 201, 0, 0.04);
+    box-shadow: 0 0 0 4.5px rgba(100, 201, 0, 0.04);
   }
 }
 @keyframes shotfill {
@@ -318,13 +528,14 @@ main section[data-page='shot']:not([data-page='main']) {
 
 @media (prefers-reduced-motion: reduce) {
   .shotspin,
-  .shotdot {
+  .shotpill.ok .shotpill-dot {
     animation: none;
   }
   .shotprogress {
     display: none;
   }
-  .shotbtn {
+  .shotseg-btn,
+  .shotdock-btn {
     transition: none;
   }
 }

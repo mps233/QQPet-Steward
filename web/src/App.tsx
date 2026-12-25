@@ -750,10 +750,10 @@ function DashboardApp({ onLoginRequired }: { onLoginRequired: () => void }) {
       )
     }
     if (p === 'shot') {
+      // 实时画面自带紧凑顶栏（返回 + 模式切换 + 状态），把纵向空间尽量留给竖屏画面
       return (
         <section className="shotpage" data-page="shot">
-          <NavHead title="实时画面" onBack={() => go('main')} />
-          <LivePage />
+          <LivePage onBack={() => go('main')} />
         </section>
       )
     }

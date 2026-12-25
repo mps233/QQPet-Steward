@@ -1,0 +1,634 @@
+package webrtc
+
+import (
+	"encoding/json"
+	"fmt"
+	"log/slog"
+	"math"
+	"net"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/pion/interceptor"
+	"github.com/pion/rtcp"
+	"github.com/pion/rtp"
+	"github.com/pion/rtp/codecs"
+	"github.com/pion/webrtc/v4"
+
+	"qqpet-preview-bridge/internal/scrcpy"
+)
+
+type TouchMessage struct {
+	Type    string  `json:"type"`
+	ID      int64   `json:"id"`
+	Action  int     `json:"action"`
+	X       float64 `json:"x"`
+	Y       float64 `json:"y"`
+	Width   float64 `json:"w"`
+	Height  float64 `json:"h"`
+	HScroll float64 `json:"hscroll"`
+	VScroll float64 `json:"vscroll"`
+	Buttons int     `json:"buttons"`
+}
+
+type peer struct {
+	pc      *webrtc.PeerConnection
+	pending []webrtc.ICECandidateInit
+	answer  bool
+	mu      sync.Mutex
+}
+
+type VideoSource interface {
+	ReadVideoPacket() (scrcpy.PacketHeader, []byte, error)
+	FrameSize() (int, int)
+	ResetVideo() error
+}
+
+type Publisher struct {
+	mu                sync.RWMutex
+	peers             map[string]*peer
+	video             *webrtc.TrackLocalStaticRTP
+	packetizer        rtp.Packetizer
+	videoSource       VideoSource
+	session           *scrcpy.Session
+	logger            *slog.Logger
+	stop              chan struct{}
+	closed            sync.Once
+	onEnded           func()
+	onPeerCountChange func(int)
+	ended             sync.Once
+	cacheMu           sync.Mutex
+	profileLevel      string
+	keyframeMu        sync.Mutex
+	keyframePending   bool
+	lastKeyframeAt    time.Time
+}
+
+const (
+	h264ClockRate    = 90000
+	outboundMTU      = 1200
+	pacingThreshold  = 12
+	pacingBurstSize  = 8
+	pacingPauseDelay = 250 * time.Microsecond
+	keyframeCooldown = 2500 * time.Millisecond
+)
+
+func New(session *scrcpy.Session, logger *slog.Logger) (*Publisher, error) {
+	return NewWithVideoSource(session, session, logger)
+}
+
+func NewWithVideoSource(videoSource VideoSource, control *scrcpy.Session, logger *slog.Logger) (*Publisher, error) {
+	if logger == nil {
+		logger = slog.Default()
+	}
+	if videoSource == nil {
+		videoSource = control
+	}
+	track, err := webrtc.NewTrackLocalStaticRTP(
+		webrtc.RTPCodecCapability{MimeType: webrtc.MimeTypeH264, ClockRate: h264ClockRate},
+		"video", "scrcpy-video",
+	)
+	if err != nil {
+		return nil, fmt.Errorf("create video track: %w", err)
+	}
+	pkt := rtp.NewPacketizer(outboundMTU, 0, 0, &codecs.H264Payloader{}, rtp.NewRandomSequencer(), h264ClockRate)
+	return &Publisher{
+		peers:       make(map[string]*peer),
+		video:       track,
+		packetizer:  pkt,
+		videoSource: videoSource,
+		session:     control,
+		logger:      logger,
+		stop:        make(chan struct{}),
+	}, nil
+}
+
+func (p *Publisher) CreateOffer(peerID string) (string, []webrtc.ICECandidateInit, error) {
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		p.cacheMu.Lock()
+		prof := p.profileLevel
+		p.cacheMu.Unlock()
+		if prof != "" {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	me := &webrtc.MediaEngine{}
+	if err := registerH264Codecs(me); err != nil {
+		return "", nil, err
+	}
+	ir := &interceptor.Registry{}
+	if err := webrtc.RegisterDefaultInterceptors(me, ir); err != nil {
+		return "", nil, err
+	}
+	se := webrtc.SettingEngine{}
+	allowLoopback := !hasNonLoopbackUsableIP()
+	se.SetInterfaceFilter(isUsableICEInterface)
+	se.SetIPFilter(func(ip net.IP) bool {
+		return isUsableICEIP(ip, allowLoopback)
+	})
+	pc, err := webrtc.NewAPI(
+		webrtc.WithMediaEngine(me),
+		webrtc.WithInterceptorRegistry(ir),
+		webrtc.WithSettingEngine(se),
+	).NewPeerConnection(webrtc.Configuration{})
+	if err != nil {
+		return "", nil, fmt.Errorf("create peer connection: %w", err)
+	}
+	sender, err := pc.AddTrack(p.video)
+	if err != nil {
+		_ = pc.Close()
+		return "", nil, fmt.Errorf("add video track: %w", err)
+	}
+	go func() {
+		for {
+			pkts, _, err := sender.ReadRTCP()
+			if err != nil {
+				return
+			}
+			if rtcpWantsKeyframe(pkts) {
+				p.requestKeyframe()
+			}
+		}
+	}()
+	input, err := pc.CreateDataChannel("input-channel", nil)
+	if err != nil {
+		_ = pc.Close()
+		return "", nil, fmt.Errorf("create input channel: %w", err)
+	}
+	var loggedInput atomic.Bool
+	input.OnOpen(func() {
+		p.logger.Info("webrtc input channel open", "peer", peerID)
+	})
+	input.OnClose(func() {
+		p.logger.Info("webrtc input channel closed", "peer", peerID)
+	})
+	input.OnMessage(func(msg webrtc.DataChannelMessage) {
+		p.handleInput(peerID, msg.Data, &loggedInput)
+	})
+
+	var candidates []webrtc.ICECandidateInit
+	var candMu sync.Mutex
+	pc.OnICECandidate(func(c *webrtc.ICECandidate) {
+		if c != nil {
+			candMu.Lock()
+			candidates = append(candidates, c.ToJSON())
+			candMu.Unlock()
+		}
+	})
+	pc.OnICEConnectionStateChange(func(state webrtc.ICEConnectionState) {
+		p.logger.Info("webrtc ice state", "peer", peerID, "state", state.String())
+	})
+	pc.OnConnectionStateChange(func(state webrtc.PeerConnectionState) {
+		p.logger.Info("webrtc peer state", "peer", peerID, "state", state.String())
+		switch state {
+		case webrtc.PeerConnectionStateConnected:
+			p.requestKeyframe()
+		case webrtc.PeerConnectionStateFailed, webrtc.PeerConnectionStateClosed, webrtc.PeerConnectionStateDisconnected:
+			p.RemovePeer(peerID)
+		}
+	})
+	offer, err := pc.CreateOffer(nil)
+	if err == nil {
+		err = pc.SetLocalDescription(offer)
+	}
+	if err != nil {
+		_ = pc.Close()
+		return "", nil, err
+	}
+	<-webrtc.GatheringCompletePromise(pc)
+	candMu.Lock()
+	gathered := append([]webrtc.ICECandidateInit(nil), candidates...)
+	candMu.Unlock()
+	p.mu.Lock()
+	p.peers[peerID] = &peer{pc: pc}
+	count := len(p.peers)
+	onChange := p.onPeerCountChange
+	p.mu.Unlock()
+	if onChange != nil {
+		onChange(count)
+	}
+	return pc.LocalDescription().SDP, gathered, nil
+}
+
+func registerH264Codecs(me *webrtc.MediaEngine) error {
+	videoRTCPFeedback := []webrtc.RTCPFeedback{
+		{Type: "goog-remb", Parameter: ""},
+		{Type: "ccm", Parameter: "fir"},
+		{Type: "nack", Parameter: ""},
+		{Type: "nack", Parameter: "pli"},
+	}
+	params := []webrtc.RTPCodecParameters{
+		{
+			RTPCodecCapability: webrtc.RTPCodecCapability{
+				MimeType:     webrtc.MimeTypeH264,
+				ClockRate:    h264ClockRate,
+				SDPFmtpLine:  "level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=42e01f",
+				RTCPFeedback: videoRTCPFeedback,
+			},
+			PayloadType: 102,
+		},
+		{
+			RTPCodecCapability: webrtc.RTPCodecCapability{
+				MimeType:     webrtc.MimeTypeH264,
+				ClockRate:    h264ClockRate,
+				SDPFmtpLine:  "level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=42001f",
+				RTCPFeedback: videoRTCPFeedback,
+			},
+			PayloadType: 104,
+		},
+		{
+			RTPCodecCapability: webrtc.RTPCodecCapability{
+				MimeType:     webrtc.MimeTypeH264,
+				ClockRate:    h264ClockRate,
+				SDPFmtpLine:  "level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=42c029",
+				RTCPFeedback: videoRTCPFeedback,
+			},
+			PayloadType: 106,
+		},
+	}
+	for _, c := range params {
+		if err := me.RegisterCodec(c, webrtc.RTPCodecTypeVideo); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (p *Publisher) SetAnswer(peerID, sdp string) error {
+	p.mu.RLock()
+	e := p.peers[peerID]
+	p.mu.RUnlock()
+	if e == nil {
+		return fmt.Errorf("unknown peer %s", peerID)
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if err := e.pc.SetRemoteDescription(webrtc.SessionDescription{Type: webrtc.SDPTypeAnswer, SDP: sdp}); err != nil {
+		return fmt.Errorf("set remote answer: %w", err)
+	}
+	e.answer = true
+	for _, c := range e.pending {
+		_ = e.pc.AddICECandidate(c)
+	}
+	e.pending = nil
+	return nil
+}
+
+func (p *Publisher) AddICECandidate(peerID string, candidate webrtc.ICECandidateInit) error {
+	p.mu.RLock()
+	e := p.peers[peerID]
+	p.mu.RUnlock()
+	if e == nil {
+		return fmt.Errorf("unknown peer %s", peerID)
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if !e.answer {
+		e.pending = append(e.pending, candidate)
+		return nil
+	}
+	return e.pc.AddICECandidate(candidate)
+}
+
+func (p *Publisher) RemovePeer(peerID string) {
+	p.mu.Lock()
+	e := p.peers[peerID]
+	delete(p.peers, peerID)
+	count := len(p.peers)
+	onChange := p.onPeerCountChange
+	p.mu.Unlock()
+	if e != nil {
+		_ = e.pc.Close()
+		if onChange != nil {
+			onChange(count)
+		}
+	}
+}
+
+func (p *Publisher) PeerCount() int { p.mu.RLock(); defer p.mu.RUnlock(); return len(p.peers) }
+
+func (p *Publisher) SetOnEnded(fn func()) { p.mu.Lock(); p.onEnded = fn; p.mu.Unlock() }
+
+func (p *Publisher) SetOnPeerCountChanged(fn func(int)) {
+	p.mu.Lock()
+	p.onPeerCountChange = fn
+	p.mu.Unlock()
+}
+
+func (p *Publisher) handleInput(peerID string, data []byte, loggedInput *atomic.Bool) {
+	if p.session == nil {
+		return
+	}
+	var msg TouchMessage
+	if err := json.Unmarshal(data, &msg); err != nil {
+		p.logger.Warn("webrtc input decode failed", "peer", peerID, "error", err)
+		return
+	}
+	x, y, w, h := NormalizeInputCoords(msg.X, msg.Y, msg.Width, msg.Height, p.session)
+	pointerID := NormalizePointerID(msg.ID)
+	switch msg.Type {
+	case "touch":
+		pressure := float32(1)
+		if msg.Action == scrcpy.TouchActionUp || msg.Action == scrcpy.TouchActionCancel {
+			pressure = 0
+		}
+		err := p.session.SendTouch(msg.Action, pointerID, x, y, w, h, pressure)
+		if err != nil {
+			p.logger.Warn("webrtc touch inject failed", "peer", peerID, "error", err)
+		} else if loggedInput != nil && loggedInput.CompareAndSwap(false, true) {
+			p.logger.Info("webrtc touch received", "peer", peerID, "action", msg.Action, "x", x, "y", y, "w", w, "h", h)
+		}
+	case "scroll":
+		if err := p.session.SendScroll(x, y, w, h, float32(msg.HScroll), float32(msg.VScroll), msg.Buttons); err != nil {
+			p.logger.Warn("webrtc scroll inject failed", "peer", peerID, "error", err)
+		}
+	}
+}
+
+func NormalizePointerID(id int64) uint64 {
+	if id < 0 {
+		return uint64(uint32(id))
+	}
+	return uint64(id)
+}
+
+func NormalizeInputCoords(rx, ry, rw, rh float64, session *scrcpy.Session) (int32, int32, uint16, uint16) {
+	sw, sh := 0, 0
+	if session != nil {
+		sw, sh = session.FrameSize()
+	}
+	x, y := rx, ry
+	w, h := rw, rh
+	if sw > 0 && sh > 0 {
+		if w > 0 && h > 0 && (int(math.Round(w)) != sw || int(math.Round(h)) != sh) {
+			x = x * float64(sw) / w
+			y = y * float64(sh) / h
+		}
+		w, h = float64(sw), float64(sh)
+	}
+	maxW, maxH := int(math.Round(w)), int(math.Round(h))
+	ix, iy := int(math.Round(x)), int(math.Round(y))
+	if maxW > 0 {
+		ix = max(0, min(maxW-1, ix))
+	} else if ix < 0 {
+		ix = 0
+	}
+	if maxH > 0 {
+		iy = max(0, min(maxH-1, iy))
+	} else if iy < 0 {
+		iy = 0
+	}
+	return int32(ix), int32(iy), uint16(max(0, maxW)), uint16(max(0, maxH))
+}
+
+func monotonicRTP90k(elapsed time.Duration, lastTS uint32, hasLast bool) uint32 {
+	if elapsed < 0 {
+		elapsed = 0
+	}
+	ts := uint32((elapsed.Nanoseconds() * h264ClockRate) / int64(time.Second))
+	if hasLast && int32(ts-lastTS) <= 0 {
+		ts = lastTS + 1
+	}
+	return ts
+}
+
+func (p *Publisher) FeedVideo() {
+	var configData []byte
+	var startTime time.Time
+	var lastTS uint32
+	var hasLastTS bool
+	var lastPacket atomic.Int64
+	go p.watchVideo(&lastPacket)
+	for {
+		select {
+		case <-p.stop:
+			return
+		default:
+		}
+		hdr, data, err := p.videoSource.ReadVideoPacket()
+		if err != nil {
+			p.ended.Do(func() {
+				p.mu.RLock()
+				fn := p.onEnded
+				p.mu.RUnlock()
+				if fn != nil {
+					fn()
+				}
+			})
+			return
+		}
+		now := time.Now()
+		lastPacket.Store(now.UnixNano())
+		if hdr.IsConfig() {
+			configData = append([]byte(nil), data...)
+			p.cacheMu.Lock()
+			p.profileLevel = spsProfileLevelID(data)
+			p.cacheMu.Unlock()
+			continue
+		}
+		sample := data
+		if hdr.IsKeyFrame() && len(configData) > 0 {
+			sample = append(append(make([]byte, 0, len(configData)+len(data)), configData...), data...)
+		}
+		if startTime.IsZero() {
+			startTime = now
+		}
+		ts := monotonicRTP90k(now.Sub(startTime), lastTS, hasLastTS)
+		lastTS = ts
+		hasLastTS = true
+		packets := p.packetizer.Packetize(sample, 0)
+		pace := len(packets) > pacingThreshold
+		for i, pkt := range packets {
+			pkt.Timestamp = ts
+			if p.video.WriteRTP(pkt) != nil {
+				return
+			}
+			if pace && (i+1)%pacingBurstSize == 0 && i+1 < len(packets) {
+				time.Sleep(pacingPauseDelay)
+			}
+		}
+	}
+}
+
+func (p *Publisher) Close() {
+	p.closed.Do(func() { close(p.stop) })
+	p.mu.Lock()
+	peers := p.peers
+	p.peers = make(map[string]*peer)
+	p.mu.Unlock()
+	for _, e := range peers {
+		_ = e.pc.Close()
+	}
+}
+
+func (p *Publisher) SessionWidth() int {
+	if p.videoSource != nil {
+		w, _ := p.videoSource.FrameSize()
+		if w > 0 {
+			return w
+		}
+	}
+	if p.session != nil {
+		w, _ := p.session.FrameSize()
+		return w
+	}
+	return 0
+}
+
+func (p *Publisher) SessionHeight() int {
+	if p.videoSource != nil {
+		_, h := p.videoSource.FrameSize()
+		if h > 0 {
+			return h
+		}
+	}
+	if p.session != nil {
+		_, h := p.session.FrameSize()
+		return h
+	}
+	return 0
+}
+
+func (p *Publisher) SendKeyTap(keycode int) error { return p.session.SendKeyTap(keycode) }
+func (p *Publisher) SendText(text string) error   { return p.session.SendText(text) }
+
+func spsProfileLevelID(data []byte) string {
+	for i := 0; i+3 < len(data); i++ {
+		if data[i] != 0 || data[i+1] != 0 {
+			continue
+		}
+		start := -1
+		if data[i+2] == 1 {
+			start = i + 3
+		} else if data[i+2] == 0 && data[i+3] == 1 {
+			start = i + 4
+		}
+		if start >= 0 && start+3 < len(data) && data[start]&0x1f == 7 {
+			return fmt.Sprintf("%02x%02x%02x", data[start+1], data[start+2], data[start+3])
+		}
+	}
+	return ""
+}
+
+func isUsableICEInterface(name string) bool {
+	lower := strings.ToLower(name)
+	for _, prefix := range []string{"bridge", "vmenet", "awdl", "llw", "anpi", "gif", "stf", "docker", "vmnet"} {
+		if strings.HasPrefix(lower, prefix) {
+			return false
+		}
+	}
+	return true
+}
+
+func isUsableICEIP(ip net.IP, allowLoopback bool) bool {
+	if ip == nil || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() {
+		return false
+	}
+	if ip.IsLoopback() {
+		return allowLoopback
+	}
+	if v4 := ip.To4(); v4 != nil && v4[0] == 198 && (v4[1] == 18 || v4[1] == 19) {
+		return false
+	}
+	return true
+}
+
+func hasNonLoopbackUsableIP() bool {
+	ifaces, err := net.Interfaces()
+	if err != nil {
+		return false
+	}
+	for _, iface := range ifaces {
+		if iface.Flags&net.FlagUp == 0 || iface.Flags&net.FlagLoopback != 0 || !isUsableICEInterface(iface.Name) {
+			continue
+		}
+		addrs, _ := iface.Addrs()
+		for _, a := range addrs {
+			var ip net.IP
+			switch v := a.(type) {
+			case *net.IPNet:
+				ip = v.IP
+			case *net.IPAddr:
+				ip = v.IP
+			}
+			if ip != nil && ip.To4() != nil && isUsableICEIP(ip, false) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func (p *Publisher) watchVideo(lastPacket *atomic.Int64) {
+	ticker := time.NewTicker(2 * time.Second)
+	defer ticker.Stop()
+	var lastReset time.Time
+	for {
+		select {
+		case <-p.stop:
+			return
+		case now := <-ticker.C:
+			last := lastPacket.Load()
+			if last == 0 || now.Sub(time.Unix(0, last)) < 10*time.Second || (!lastReset.IsZero() && now.Sub(lastReset) < 30*time.Second) {
+				continue
+			}
+			if p.videoSource != nil && p.videoSource.ResetVideo() == nil {
+				lastReset = now
+			}
+		}
+	}
+}
+
+func rtcpWantsKeyframe(packets []rtcp.Packet) bool {
+	for _, pkt := range packets {
+		switch pkt.(type) {
+		case *rtcp.PictureLossIndication, *rtcp.FullIntraRequest:
+			return true
+		}
+	}
+	return false
+}
+
+func (p *Publisher) beginKeyframeRequest() bool {
+	p.keyframeMu.Lock()
+	defer p.keyframeMu.Unlock()
+	if p.keyframePending {
+		return false
+	}
+	p.keyframePending = true
+	return true
+}
+
+func (p *Publisher) endKeyframeRequest() {
+	p.keyframeMu.Lock()
+	p.keyframePending = false
+	p.keyframeMu.Unlock()
+}
+
+func (p *Publisher) requestKeyframe() {
+	if !p.beginKeyframeRequest() {
+		return
+	}
+	go func() {
+		defer p.endKeyframeRequest()
+		p.keyframeMu.Lock()
+		wait := keyframeCooldown - time.Since(p.lastKeyframeAt)
+		p.keyframeMu.Unlock()
+		if wait > 0 {
+			select {
+			case <-time.After(wait):
+			case <-p.stop:
+				return
+			}
+		}
+		if p.videoSource != nil && p.videoSource.ResetVideo() == nil {
+			p.keyframeMu.Lock()
+			p.lastKeyframeAt = time.Now()
+			p.keyframeMu.Unlock()
+		}
+	}()
+}

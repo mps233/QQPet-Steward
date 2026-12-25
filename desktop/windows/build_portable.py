@@ -233,6 +233,12 @@ def runtime_spec_inputs() -> tuple[list, list, list]:
     for arch in FRIDA_ARCHES:
         name = f"frida-server-{frida_version()}-android-{arch}.xz"
         datas.append((str(ROOT / "resources" / "frida-server" / name), "resources/frida-server"))
+    scrcpy_jar = ROOT / "resources" / "scrcpy" / "scrcpy-server"
+    if scrcpy_jar.is_file():
+        datas.append((str(scrcpy_jar), "resources/scrcpy"))
+    preview_exe = ROOT / "resources" / "preview-bridge" / "qpet-preview.exe"
+    if preview_exe.is_file():
+        datas.append((str(preview_exe), "resources/preview-bridge"))
     adb = adb_directory()
     binaries = [(str(adb / name), "resources/platform-tools") for name in ADB_FILES]
     for name in ("NOTICE.txt", "source.properties", "LICENSE"):
@@ -253,6 +259,7 @@ def runtime_spec_inputs() -> tuple[list, list, list]:
     datas += collect_data_files("frida_tools", includes=["bridges/java.js"])
     hiddenimports = [
         "dashboard", "scenarios.runner", "tools.career_sync", "src.runtime_process",
+        "src.preview_bridge",
         "desktop.windows.runtime_self_test", "qrcode", "onepush", "frida_tools",
         "onnxruntime", "rapidocr.inference_engine.onnxruntime.main",
         *IMPORTS, *rapid_hidden, *frida_hidden,

@@ -23,6 +23,7 @@ datas = [
 binaries = []
 hiddenimports = [
     "dashboard", "scenarios.runner", "tools.career_sync", "src.runtime_process",
+    "src.preview_bridge",
     "onnxruntime", "rapidocr.inference_engine.onnxruntime.main",
     "qrcode", "onepush", "frida_tools",
 ]
@@ -53,10 +54,14 @@ binaries += frida_binaries
 hiddenimports += frida_hidden
 datas += collect_data_files("frida_tools", includes=["bridges/java.js"])
 
-for relative in ("resources/minitouch", "resources/frida-server"):
+for relative in ("resources/minitouch", "resources/frida-server", "resources/scrcpy"):
     source = ROOT / relative
     if source.is_dir():
         datas.append((str(source), relative))
+
+preview_bridge = ROOT / "resources" / "preview-bridge" / "qpet-preview"
+if preview_bridge.is_file():
+    binaries.append((str(preview_bridge), "resources/preview-bridge"))
 
 adb_path = os.environ.get("QQPET_BUILD_ADB") or shutil.which("adb")
 if not adb_path:

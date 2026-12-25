@@ -1247,6 +1247,93 @@ def capture_phone(width: int = 390, min_interval: float = 5.0):
     return data, at, False
 
 
+def _preview_bridge():
+    from src.preview_bridge import get_bridge
+    return get_bridge()
+
+
+def preview_status() -> dict:
+    """实时画面（scrcpy-server + WebRTC sidecar）状态。"""
+    try:
+        return _preview_bridge().status()
+    except Exception as exc:  # noqa: BLE001
+        return {
+            'installed': False,
+            'bridgeRunning': False,
+            'serverRunning': False,
+            'signalingUrl': '/webrtc-signaling',
+            'deviceId': 'qqpet-device',
+            'devices': [],
+            'reason': str(exc),
+        }
+
+
+def preview_start(payload: dict) -> tuple[int, dict]:
+    """按需启动实时画面推流（读取当前 config.yaml 的 adb 路径与设备序列号）。"""
+    configured, serial = _adb_settings()
+    adb_path, err = _resolve_adb(configured)
+    if err or not adb_path:
+        return 503, {'ok': False, 'error': err or '找不到 adb'}
+    target = str(payload.get('address') or serial or '').strip()
+    try:
+        max_size = int(payload.get('maxSize') or payload.get('max_size') or 960)
+    except (TypeError, ValueError):
+        max_size = 960
+    try:
+        max_fps = int(payload.get('maxFps') or payload.get('max_fps') or 60)
+    except (TypeError, ValueError):
+        max_fps = 60
+    try:
+        bit_rate = int(payload.get('bitRate') or payload.get('bitrate') or 4_000_000)
+    except (TypeError, ValueError):
+        bit_rate = 4_000_000
+    try:
+        return _preview_bridge().start(
+            adb_path=adb_path,
+            address=target,
+            max_size=max_size,
+            max_fps=max_fps,
+            bit_rate=bit_rate,
+        )
+    except Exception as exc:  # noqa: BLE001
+        return 502, {'ok': False, 'error': str(exc)}
+
+
+def preview_stop() -> tuple[int, dict]:
+    try:
+        return _preview_bridge().stop()
+    except Exception as exc:  # noqa: BLE001
+        return 500, {'ok': False, 'error': str(exc)}
+
+
+def preview_keyevent(payload: dict) -> tuple[int, dict]:
+    try:
+        keycode = int(payload.get('keycode'))
+    except (TypeError, ValueError):
+        return 400, {'ok': False, 'error': '缺少有效的 keycode'}
+    configured, serial = _adb_settings()
+    adb_path, _err = _resolve_adb(configured)
+    target = str(payload.get('address') or serial or '').strip()
+    try:
+        return _preview_bridge().send_keyevent(keycode, adb_path=adb_path, address=target)
+    except Exception as exc:  # noqa: BLE001
+        return 502, {'ok': False, 'error': str(exc)}
+
+
+def preview_signaling_login() -> tuple[int, dict]:
+    try:
+        return _preview_bridge().signaling_login()
+    except Exception as exc:  # noqa: BLE001
+        return 503, {'ok': False, 'error': str(exc)}
+
+
+def _shutdown_preview_bridge() -> None:
+    try:
+        _preview_bridge().shutdown()
+    except Exception:
+        pass
+
+
 def _int_or_0(v) -> int:
     """配置里的数字字段转 int（None / 空串 / 非数字 → 0）。"""
     try:
@@ -2348,7 +2435,8 @@ class Handler(BaseHTTPRequestHandler):
         self._send_json(404, {'ok': False, 'error': 'not_found'})
 
     def do_OPTIONS(self):
-        if not urlparse(self.path).path.startswith('/api/'):
+        path = urlparse(self.path).path
+        if not path.startswith(('/api/', '/webrtc-signaling/')):
             self._send(404, 'text/plain', b'not found')
             return
         self._cors_preflight()
@@ -2356,6 +2444,15 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         u = urlparse(self.path)
         path = u.path
+        if path == '/webrtc-signaling/connect_client':
+            # WebSocket signaling uses the short-lived single-use ticket issued by
+            # the authenticated POST /webrtc-signaling/api/login endpoint.
+            self.close_connection = True
+            try:
+                _preview_bridge().proxy_websocket(self.connection, self.path, self.headers)
+            except Exception:
+                pass
+            return
         if self._handle_client_route('GET', path):
             return
         needs_auth = (path.startswith(('/api/', '/files/'))
@@ -2517,26 +2614,36 @@ class Handler(BaseHTTPRequestHandler):
                                    'total': len(lines), 'lines': lines},
                                   ensure_ascii=False).encode('utf-8')
                 self._send(200, 'application/json; charset=utf-8', body)
+            elif path == '/api/preview/status':
+                self._send_json(200, {'ok': True, 'data': preview_status()})
             elif path == '/api/screenshot':
+                q = parse_qs(u.query)
+                fresh = (q.get('fresh') or [''])[0] in ('1', 'true', 'yes')
                 try:
-                    data, at, _cached = capture_phone()
-                    self.send_response(200)
-                    self.send_header('Content-Type', 'image/jpeg')
-                    self.send_header('Cache-Control', 'no-store')
-                    self.send_header('X-Shot-At', at)
-                    self.send_header('Content-Length', str(len(data)))
-                    self.end_headers()
-                    self.wfile.write(data)
+                    data, at, _cached = capture_phone(min_interval=0.0 if fresh else 5.0)
+                    self._send(
+                        200,
+                        'image/jpeg',
+                        data,
+                        cache='no-store',
+                        extra_headers=[
+                            ('X-Shot-At', at),
+                            ('Access-Control-Expose-Headers', 'X-Shot-At'),
+                        ],
+                    )
                 except Exception as e:
-                    if _shot_cache['data'] and time.time() - _shot_cache['ts'] < 120:
+                    if not fresh and _shot_cache['data'] and time.time() - _shot_cache['ts'] < 120:
                         data = _shot_cache['data']
-                        self.send_response(200)
-                        self.send_header('Content-Type', 'image/jpeg')
-                        self.send_header('Cache-Control', 'no-store')
-                        self.send_header('X-Shot-At', _shot_cache['at'] + '(缓存)')
-                        self.send_header('Content-Length', str(len(data)))
-                        self.end_headers()
-                        self.wfile.write(data)
+                        self._send(
+                            200,
+                            'image/jpeg',
+                            data,
+                            cache='no-store',
+                            extra_headers=[
+                                ('X-Shot-At', _shot_cache['at'] + '(缓存)'),
+                                ('Access-Control-Expose-Headers', 'X-Shot-At'),
+                            ],
+                        )
                     else:
                         self._send(503, 'text/plain; charset=utf-8',
                                    f'截图失败: {e}'.encode('utf-8'))
@@ -2784,6 +2891,22 @@ class Handler(BaseHTTPRequestHandler):
                 body = json.dumps(result, ensure_ascii=False).encode('utf-8')
                 self._send(200 if result.get('ok') else 400,
                            'application/json; charset=utf-8', body)
+            elif u.path == '/api/preview/start':
+                length = int(self.headers.get('Content-Length') or 0)
+                payload = json.loads(self.rfile.read(length).decode('utf-8') or '{}') if length > 0 else {}
+                code, result = preview_start(payload if isinstance(payload, dict) else {})
+                self._send_json(code, result)
+            elif u.path == '/api/preview/stop':
+                code, result = preview_stop()
+                self._send_json(code, result)
+            elif u.path == '/api/preview/keyevent':
+                length = int(self.headers.get('Content-Length') or 0)
+                payload = json.loads(self.rfile.read(length).decode('utf-8') or '{}') if length > 0 else {}
+                code, result = preview_keyevent(payload if isinstance(payload, dict) else {})
+                self._send_json(code, result)
+            elif u.path == '/webrtc-signaling/api/login':
+                code, result = preview_signaling_login()
+                self._send_json(code, result)
             elif u.path == '/api/runner/start':
                 result = scheduler_start()
                 body = json.dumps(result, ensure_ascii=False).encode('utf-8')
@@ -2889,6 +3012,7 @@ def main():
     else:
         audit('仪表盘退出: serve_forever 正常返回')
     finally:
+        _shutdown_preview_bridge()
         try:
             srv.server_close()
         except Exception:
