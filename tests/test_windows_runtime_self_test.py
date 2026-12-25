@@ -164,8 +164,8 @@ def test_self_test_stdout_contains_only_json_and_report_failure_is_nonzero(
     assert json.loads(stdout.getvalue())["ok"] is False
 
 
-def _resource_fixture(root):
-    for name in verification.REQUIRED_FILES:
+def _resource_fixture(root, *, u2_files=("uiautomator2/assets/u2.apk",)):
+    for name in (*verification.REQUIRED_FILES, *u2_files):
         target = root / name
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_bytes(b"bundled")
@@ -188,6 +188,15 @@ def _resource_fixture(root):
 def test_resources_fail_on_missing_frontend_or_corrupt_model(tmp_path):
     ocr = _resource_fixture(tmp_path)
     assert verification._check_resources(tmp_path, ocr) == 2
+    legacy = tmp_path / "legacy-u2"
+    legacy_ocr = _resource_fixture(
+        legacy, u2_files=("uiautomator2/assets/u2.jar", "uiautomator2/assets/app-uiautomator.apk"),
+    )
+    assert verification._check_resources(legacy, legacy_ocr) == 2
+    (tmp_path / "uiautomator2/assets/u2.apk").unlink()
+    with pytest.raises(RuntimeError, match="uiautomator2/assets/u2.apk"):
+        verification._check_resources(tmp_path, ocr)
+    (tmp_path / "uiautomator2/assets/u2.apk").write_bytes(b"bundled")
     javascript = tmp_path / "web/dist/assets/main.js"
     javascript.unlink()
     with pytest.raises(RuntimeError, match="missing React asset"):

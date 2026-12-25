@@ -94,7 +94,15 @@ def check_self_test(executable: Path, sandbox: Path) -> dict:
         check=False,
     )
     if result.returncode:
-        raise VerificationError(f"{executable.name}: offline self-test exited {result.returncode}")
+        detail = ""
+        try:
+            failed_report = json.loads(report_file.read_text(encoding="utf-8"))
+            if isinstance(failed_report, dict) and isinstance(failed_report.get("errors"), list):
+                detail = "; ".join(str(item) for item in failed_report["errors"][:3])
+        except (OSError, ValueError):
+            pass
+        suffix = f" ({detail})" if detail else ""
+        raise VerificationError(f"{executable.name}: offline self-test exited {result.returncode}{suffix}")
     try:
         report = json.loads(report_file.read_text(encoding="utf-8"))
     except (OSError, ValueError):

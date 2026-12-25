@@ -24,7 +24,6 @@ IMPORTS = (
 )
 REQUIRED_FILES = (
     "config.example.yaml", "web/dist/index.html", "static/icon-512.png",
-    "uiautomator2/assets/u2.jar", "uiautomator2/assets/app-uiautomator.apk",
     "rapidocr/config.yaml", "rapidocr/default_models.yaml",
     "frida_tools/bridges/java.js",
     "resources/platform-tools/adb.exe", "resources/platform-tools/AdbWinApi.dll",
@@ -33,6 +32,11 @@ REQUIRED_FILES = (
     "scenarios/assets/friend_icon_bag.png", "scenarios/assets/friend_icon_other.png",
     *(f"resources/minitouch/minitouch-{abi}"
       for abi in ("arm64-v8a", "armeabi-v7a", "x86", "x86_64")),
+)
+# uiautomator2 >= 3.15 ships a single u2.apk; older 3.x shipped u2.jar + app-uiautomator.apk.
+U2_ASSET_VARIANTS = (
+    ("uiautomator2/assets/u2.apk",),
+    ("uiautomator2/assets/u2.jar", "uiautomator2/assets/app-uiautomator.apk"),
 )
 
 
@@ -78,6 +82,13 @@ def _check_resources(resource_root: Path, ocr) -> int:
     missing = [name for name in REQUIRED_FILES
                if not (resource_root / name).is_file()
                or not (resource_root / name).stat().st_size]
+    has_u2_assets = any(
+        all((resource_root / name).is_file() and (resource_root / name).stat().st_size
+            for name in variant)
+        for variant in U2_ASSET_VARIANTS
+    )
+    if not has_u2_assets:
+        missing.append("uiautomator2/assets/u2.apk (or u2.jar + app-uiautomator.apk)")
     if missing:
         raise RuntimeError("missing bundled resources: " + ", ".join(missing))
 
