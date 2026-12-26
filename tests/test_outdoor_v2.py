@@ -382,3 +382,72 @@ class TestHourglassAndSettings:
         assert r['hired_owner'] == 'Yoke'
         assert r['pet'] == ''
         assert r['owner'] == ''
+
+    def test_v2_work_settlement_employed_by_other_and_ad_coins(self):
+        from src.scenario import parse_session_reward
+        toks = [
+            '22:30', '恭喜完成', '2026 / 12 / 26 22:20', '驱赶梦魔',
+            '雇主：杨萌萌 >', '主人：Serena', '好', '本次获得',
+            '金币 +139', '广告任务', '金币 +58', '分享', '再次打工',
+        ]
+        r = parse_session_reward('work', toks)
+        assert r['job'] == '驱赶梦魔'
+        assert r['coins'] == 139
+        assert r['ad_coins'] == 58
+        assert r['hired_by'] == '杨萌萌'
+        assert r['hired_by_owner'] == 'Serena'
+        assert r['hired_pet'] == ''
+        assert r['hired_owner'] == ''
+        assert r['pet'] == ''
+        assert r['owner'] == ''
+
+    def test_find_ad_task_target_work_coins(self):
+        from src.ad_bonus import _find_ad_task_target
+        texts = [
+            ('本次获得', 540, 1550, 0.99),
+            ('金币 +139', 410, 1830, 0.99),
+            ('广告任务', 660, 1640, 0.99),
+            ('金币 +58', 630, 1830, 0.99),
+        ]
+        hit = _find_ad_task_target(texts, 1080, 2400)
+        assert hit is not None
+        x, y, label, cnt = hit
+        assert label == '金币 +58' and cnt == 58
+        assert 580 <= x <= 680 and 1700 <= y <= 1780
+
+    def test_recall_employed_claims_ad_bonus_and_exits(self, monkeypatch):
+        import numpy as np
+        from src import scenario as sc
+        s = sc.DeviceScenario.__new__(sc.DeviceScenario)
+        s.cfg = None
+        calls = []
+        monkeypatch.setattr(sc.time, 'sleep', lambda _t: None)
+        monkeypatch.setattr(sc, 'ocr_screen', lambda _img: [
+            ('恭喜完成', 540, 200, 0.99),
+            ('2026 / 12 / 26 22:20', 540, 300, 0.99),
+            ('驱赶梦魔', 250, 500, 0.99),
+            ('雇主：杨萌萌', 400, 900, 0.99),
+            ('主人：Serena', 400, 960, 0.99),
+            ('本次获得', 540, 1550, 0.99),
+            ('金币 +139', 410, 1830, 0.99),
+            ('广告任务', 660, 1640, 0.99),
+            ('金币 +58', 630, 1830, 0.99),
+            ('再次打工', 800, 2150, 0.99),
+        ])
+        monkeypatch.setattr(sc, 'count_cross', lambda k: calls.append(('count', k)))
+        s.screen = lambda: np.zeros((10, 10, 3), dtype=np.uint8)
+        s.snapshot = lambda: (np.zeros((10, 10, 3), dtype=np.uint8), object())
+        s.click = lambda x, y: calls.append(('click', x, y))
+        def _fake_see(name, screen=None, source=None):
+            if name == 'employed_come_back_confirm':
+                return (540, 1200, 1.0)
+            if name == 'employed_end':
+                return (300, 2150, 1.0)
+            return None
+        s.see = _fake_see
+        s.claim_settlement_ad_bonus = lambda stage='': (calls.append(('ad', stage)) or 58)
+        s._exit_settlement = lambda *a, **kw: calls.append(('exit', kw.get('label', '')))
+        s._recall_employed()
+        assert ('ad', '（被雇佣召回）') in calls
+        assert ('exit', '被雇佣召回') in calls
+        assert ('count', 'employed') in calls

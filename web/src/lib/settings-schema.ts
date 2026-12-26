@@ -247,7 +247,7 @@ export const GROUPS: Record<string, GroupDef> = {
         title: '每日福利',
         fields: [
           { key: 'daily_gift_enabled', label: '每天领衣橱道具', kind: 'bool', tip: '主页面右上角「装扮」→「道具」：领每日福利（免费），并看广告领「看广告礼包」（每天各一次）' },
-          { key: 'claim_ad_bonus', label: '结算看广告领奖励', kind: 'bool', tip: '学习/打工结束进入结算页时，顺手看广告领额外奖励（如新版学习结算页「广告任务 · 高钙奶 +1」或旧版打工补贴）' },
+          { key: 'claim_ad_bonus', label: '结算看广告领奖励', kind: 'bool', tip: '学习/打工/被雇佣召回进入结算页时，顺手看广告领额外奖励（新版学习「广告任务 · 高钙奶」、打工「广告任务 · 金币」及旧版补贴）' },
         ],
       },
       {

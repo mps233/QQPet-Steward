@@ -103,6 +103,9 @@ _REWARD_PAYGEN_RE = re.compile(
 # 姓名行无空格、主人行常有空格，冒号与空白都容忍，值必须非空（多宠/多号时区分归属）
 _REWARD_PET_RE = re.compile(_LEAD_JUNK + r'(?:姓名|宠物名|昵称)\s*[:：]?\s*(\S.*)$')
 _REWARD_OWNER_RE = re.compile(_LEAD_JUNK + r'主人\s*[:：]?\s*(\S.*)$')
+# 新版被雇佣打工结算页照片气泡里会带「雇主：杨萌萌」+「主人：Serena」，
+# 用于区分“我被别人雇佣了”（hired_by）与“我雇佣了别人”（无「雇主：」前缀，如「嘻嘻 / 主人：Yoke」）
+_REWARD_EMPLOYER_RE = re.compile(_LEAD_JUNK + r'雇主\s*[:：]\s*(\S.*)$')
 # "小提示"那段说明（疲惫等原因）的终止锚点：撞到已知标题就不再往下吃
 _REWARD_NOTE_STOP = ('教师评语', '打工总结', '分享', '继续学习', '继续打工', '继续冒险',
                      '宠物成绩单', '工资明细', '小提示')
@@ -256,22 +259,36 @@ def parse_session_reward(kind: str, texts) -> dict:
                 break
             parts.append(s)
         out['note'] = ''.join(parts)[:120]
-    # 新版打工结算页的「宠物名 / 主人：XXX」角标展示的是**被雇佣的好友宠物**（单人打工不显示），
+    # 新版打工结算页的「宠物名 / 主人：XXX」角标展示的是**雇佣关系对方**（单人打工不显示）：
+    #   - 自己雇别人：气泡写「嘻嘻」+「主人：Yoke」（无「雇主：」前缀）→ hired_pet / hired_owner
+    #   - 被别人雇佣：气泡写「雇主：杨萌萌」+「主人：Serena」→ hired_by / hired_by_owner
     # 不能当成自己的 pet/owner，更不能把紧跟在日期后面的岗位名（如"破解幻境迷宫"）误认成宠物名。
     di = next((i for i, t in enumerate(toks) if _REWARD_DATE_RE.search(t)), -1)
     oi = next((i for i, t in enumerate(toks) if _REWARD_OWNER_RE.match(t)), -1)
     if is_v2_settle and kind == 'work' and oi >= 0 and not out['hired_owner'] and not out['hired_by']:
-        out['hired_owner'] = out['owner']
+        partner_owner = out['owner']
         out['owner'] = ''
         start = di + 1 if 0 <= di < oi else max(0, oi - 3)
+        employer = ''
+        partner_pet = ''
         for t in reversed(toks[start:oi]):
             s = t.strip()
+            em = _REWARD_EMPLOYER_RE.match(s)
+            if em:
+                employer = em.group(1).strip().rstrip(' >›»')
+                break
             if (1 <= len(s) <= 16 and s not in _REWARD_TITLE_WORDS
                     and s != out['job']
                     and not re.fullmatch(r'\d+', s)
                     and re.fullmatch(r'[\w\u4e00-\u9fff·]+', s)):
-                out['hired_pet'] = s
+                partner_pet = s
                 break
+        if employer:
+            out['hired_by'] = employer
+            out['hired_by_owner'] = partner_owner
+        else:
+            out['hired_pet'] = partner_pet
+            out['hired_owner'] = partner_owner
     # 老版打工页的宠物名**没有"姓名"标签**（实测结构：工资明细 / 日期 / 杨萌萌 / 主人: Serena /
     # 岗位行 …），所以标签没命中时兜底取"日期行之后、主人行之前"的那一项；
     # 只收短昵称形态并排除结算页固定标题词和岗位/课程名，防止把标题当成宠物名。
@@ -947,25 +964,32 @@ class DeviceScenario:
             time.sleep(CLICK_INTERVAL)
         else:
             raise RuntimeError('出现召回标志但召回/确认按钮未找到')
-        # 确认后等待结束界面，点 quit 退出并计数
+        # 确认后等待结束界面（新版即打工结算页：可能带「广告任务 · 金币 +N」），
+        # 先记结算收益并顺手领广告奖励，再用通用退出逻辑离场并计数。
+        end_screen = None
+        end_source = None
         for attempt in range(1, NAV_TIMEOUT + 1):
             screen, source = self.snapshot()
             end = self.see('employed_end', screen, source)
             if end:
                 log(f'检测到被雇佣结束标志 employed_end (score={end[2]:.2f})')
+                end_screen, end_source = screen, source
                 break
             if attempt == 1 or attempt == NAV_TIMEOUT:
                 log(f'等待 employed_end 出现 ({attempt}/{NAV_TIMEOUT})')
             time.sleep(CLICK_INTERVAL)
         else:
             raise RuntimeError('召回确认后未出现 employed_end')
-        quit_hit = self.see('quit')
-        if quit_hit:
-            self.click(quit_hit[0], quit_hit[1])
-            time.sleep(CLICK_INTERVAL)
+        try:
+            record_session_reward('work', [t for t, *_ in ocr_screen(end_screen)])
+        except Exception:
+            pass
+        got = self.claim_settlement_ad_bonus('（被雇佣召回）')
+        if got:
+            self._exit_settlement(label='被雇佣召回')
         else:
-            log('未找到 quit 按钮，直接返回')
-        count_cross('employed')  # 点完 quit 就计数
+            self._exit_settlement(end_screen, end_source, label='被雇佣召回')
+        count_cross('employed')  # 退出结算页就计数
 
     def wait_employed_back(self, check_interval: float | None = None) -> None:
         """被雇佣中：按配置 employed.action 决定召回时机（阻塞等到召回条件满足）。
