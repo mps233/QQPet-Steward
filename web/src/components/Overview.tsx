@@ -13,7 +13,7 @@ import { FuncBar } from './FuncBar'
 import { IdCard } from './IdCard'
 import { TaskList } from './TaskList'
 
-export type PageKey = 'main' | 'adv' | 'plan' | 'log' | 'notify' | 'set' | 'shot'
+export type PageKey = 'main' | 'adv' | 'plan' | 'log' | 'notify' | 'set' | 'shot' | 'school' | 'work'
 
 /** 总览页：照 QQ 宠物首页 1:1 还原的绝对定位浮动层。
  *  坐标全部来自官方运行时 dump（见 qqpet_assets/web/UI_TREE_OFFICIAL.md、
@@ -144,7 +144,7 @@ export function Overview({
         onStop={onStop}
         onShot={() => onNav('shot')}
       />
-      <Deck data={data} />
+      <Deck data={data} onOpenActivity={(target) => onNav(target)} />
 
       <BgSheet
         open={bgOpen}

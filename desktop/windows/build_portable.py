@@ -259,7 +259,7 @@ def runtime_spec_inputs() -> tuple[list, list, list]:
     datas += collect_data_files("frida_tools", includes=["bridges/java.js"])
     hiddenimports = [
         "dashboard", "scenarios.runner", "tools.career_sync", "src.runtime_process",
-        "src.preview_bridge",
+        "src.preview_bridge", "src.pet_avatar",
         "desktop.windows.runtime_self_test", "qrcode", "onepush", "frida_tools",
         "onnxruntime", "rapidocr.inference_engine.onnxruntime.main",
         *IMPORTS, *rapid_hidden, *frida_hidden,

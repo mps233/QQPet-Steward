@@ -175,9 +175,9 @@ export function OverviewV2({
         </div>
       </div>
 
-      {/* 底栏（弧形面板 + 居中状态卡） */}
+      {/* 底栏（弧形面板 + 居中状态卡；学习/打工中点击直达对应设置页） */}
       <div className="v2-bottom">
-        <Deck data={data} />
+        <Deck data={data} onOpenActivity={(target) => onNav(target)} />
       </div>
 
       <BgSheet

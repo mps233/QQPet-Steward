@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from 'react'
 import {
+  clearToast,
   getToastSnapshot,
   subscribeToast,
   type ToastIcon,
@@ -75,11 +76,14 @@ function ToastGlyph({ name }: { name: ToastIcon }) {
 
 function ToastView({ item }: { item: ToastItem }) {
   const error = item.tone === 'error'
+  const dismiss = error ? () => clearToast(item.placement) : undefined
   return (
     <div
       className={`qp-toast qp-toast--${item.placement}${error ? ' qp-toast--error' : ''}`}
       role={error ? 'alert' : 'status'}
       aria-live={error ? 'assertive' : 'polite'}
+      onClick={dismiss}
+      title={error ? '点击关闭提示' : undefined}
     >
       {item.icon ? (
         <span className="qp-toast__ico" aria-hidden="true">
@@ -87,6 +91,19 @@ function ToastView({ item }: { item: ToastItem }) {
         </span>
       ) : null}
       <span className="qp-toast__txt">{item.text}</span>
+      {error ? (
+        <button
+          type="button"
+          className="qp-toast__close"
+          aria-label="关闭提示"
+          onClick={(e) => {
+            e.stopPropagation()
+            clearToast(item.placement)
+          }}
+        >
+          ×
+        </button>
+      ) : null}
     </div>
   )
 }

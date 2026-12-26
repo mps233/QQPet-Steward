@@ -20,6 +20,9 @@
     </script>
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="mobile-web-app-capable" content="yes" />
+    <!-- 全出血状态栏：允许总览房间图、宠物学园大理石拱廊、职业小镇帐篷直接铺进刘海/灵动岛背后；
+         状态栏字色固定为白，故内页在 @media (display-mode: standalone) 下统一配暖棕安全区顶带防白字隐身。 -->
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
     <!-- theme-color：iOS 独立 Web App（添加到主屏）下状态栏那条带的颜色。
          取房间背景图最顶部实测色（room-main.jpg 顶部 #D5A758 / room-main-dark.jpg
          顶部 #A9722D）。切内页时由 App.tsx 里的 syncThemeColor 改成顶栏白。
@@ -35,11 +38,6 @@
          以后换图标同样要换文件名（如 -v2）。 -->
     <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
     <meta name="apple-mobile-web-app-title" content="QQ宠物" />
-    <!-- **故意不写 apple-mobile-web-app-status-bar-style** ——
-         它的 `default` 值语义是"内容显示在状态栏下方"，于是状态栏那条带完全由系统绘制
-         （浅色模式 = 白底黑字），网页既画不上去也改不了色，真机就是顶部一条白带。
-         而 `black-translucent` 已被 WebKit 废弃。移除后状态栏改为采样网页背景色 ——
-         这正是我们要的效果，配合 theme-color 与 html 的 background-color 一起生效。 -->
     <title>QQ宠物托管</title>
   </head>
   <body>

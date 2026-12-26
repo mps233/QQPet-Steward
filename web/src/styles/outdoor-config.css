@@ -1,0 +1,1215 @@
+/* ==========================================================================
+   宠物学园（学习设置）& 职业小镇（打工设置）—— 1:1 真机精修版
+   1. 顶部全出血通顶到安全区背后（消除状态栏纯色横带）
+   2. 选中文件夹页签无缝融入下方米白方格纸卡（零断层、零硬横边）
+   3. 轻手账设置排布（去掉三层白盒套娃，改精致步进胶囊 − N +，单屏完整不腰斩）
+   4. 底部 148px 固定短卡片：统一暖棕矢量图标、饱满裁切 3D 道具格、果冻橙 CTA
+   ========================================================================== */
+
+html[data-page="school"]:not([data-page="main"]) {
+  background-color: #af8d74;
+}
+html[data-page="work"]:not([data-page="main"]) {
+  background-color: #baada4;
+}
+
+/* 顶部全出血：让实景头图直接铺到刘海 / 灵动岛背后，消除 60px 纯色断层 */
+html[data-page="school"] body,
+html[data-page="work"] body {
+  padding-top: 0;
+}
+
+html[data-page="school"] .page-slot.page-enter,
+html[data-page="work"] .page-slot.page-enter {
+  scrollbar-width: none;
+}
+html[data-page="school"] .page-slot.page-enter::-webkit-scrollbar,
+html[data-page="work"] .page-slot.page-enter::-webkit-scrollbar {
+  display: none;
+  width: 0;
+  height: 0;
+}
+
+main section[data-page="school"]:not([data-page="main"]),
+main section[data-page="work"]:not([data-page="main"]) {
+  max-width: none;
+  width: 100%;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  height: 100%;
+  min-height: 100%;
+  overflow: hidden;
+  background: #e6c6a0;
+}
+
+.oc-stage {
+  width: 100%;
+  max-width: var(--page-max, 430px);
+  margin: 0 auto;
+  height: 100%;
+  overflow: hidden;
+  background: #e6c6a0;
+  color: #4b311d;
+  font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Helvetica Neue", sans-serif;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+}
+
+/* ---- Layer 1：顶部通顶全出血实景头图 + 统一暖棕三圆钮 + 头牌文字层 ---- */
+.oc-hero {
+  position: relative;
+  padding: 0;
+  overflow: hidden;
+  flex-shrink: 0;
+}
+
+.oc-hero--school {
+  background: #af8d74;
+}
+
+.oc-hero--work {
+  background: #baada4;
+}
+
+.oc-hero-bg {
+  display: block;
+  width: 100%;
+  height: auto;
+  user-select: none;
+  pointer-events: none;
+}
+
+/* 顶部按钮自动避让灵动岛 / 状态栏，桌面无 safe-area 时保持轻盈 14px */
+.oc-topbar {
+  position: absolute;
+  top: max(14px, calc(env(safe-area-inset-top, 0px) + 2px));
+  left: 13px;
+  right: 13px;
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  z-index: 4;
+  pointer-events: none;
+}
+
+.oc-top-right {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.oc-circle-btn {
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  border: 0;
+  background: transparent;
+  padding: 3px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  pointer-events: auto;
+}
+.oc-circle-face {
+  width: 38px;
+  height: 38px;
+  border-radius: 50%;
+  border: 1.5px solid rgba(255, 255, 255, 0.88);
+  background: rgba(254, 249, 241, 0.92);
+  box-shadow: 0 3px 10px rgba(56, 36, 18, 0.22);
+  color: #a65b25;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: transform 0.12s ease;
+}
+.oc-circle-btn:active .oc-circle-face {
+  transform: scale(0.92);
+}
+
+.oc-plaque-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  pointer-events: none;
+}
+
+/* ---- 共用橙色斜纹进度条（1:1 原版：17px 高、Regular 400 细字 12px 柔白） ---- */
+.oc-stripe-bar {
+  margin: 0 auto;
+  width: 190px;
+  max-width: 80%;
+  height: 17px;
+  border-radius: 999px;
+  background: rgba(16, 10, 6, 0.56);
+  border: 1px solid rgba(255, 224, 174, 0.24);
+  position: relative;
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.oc-stripe-fill {
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  border-radius: 999px;
+  background: repeating-linear-gradient(
+    -48deg,
+    #ff9c16,
+    #ff9c16 6px,
+    #ffbe48 6px,
+    #ffbe48 12px
+  );
+  box-shadow: inset 0 1.5px 2px rgba(255, 250, 232, 0.45);
+  transition: width 0.25s ease;
+}
+
+.oc-stripe-label {
+  position: relative;
+  z-index: 1;
+  font-size: 12px;
+  font-weight: 400;
+  letter-spacing: 0.3px;
+  color: rgba(255, 251, 242, 0.96);
+  text-shadow: 0 1px 1.5px rgba(84, 40, 0, 0.45);
+}
+
+/* ---- 图一头牌文字层：对齐 860×610 hero_school.jpg 黑板粉笔框 ---- */
+.oc-chalk-overlay {
+  position: relative;
+  width: 100%;
+  height: 100%;
+}
+
+.oc-chalk-pill-slot {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 40.6%;
+  height: 7.8%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.oc-chalk-pill-text {
+  color: #fff8eb;
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: 0.8px;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.4);
+}
+
+.oc-chalk-title-slot {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 48.5%;
+  height: 12.6%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+}
+
+.oc-chalk-title {
+  margin: 0;
+  color: #ffffff;
+  font-size: 23px;
+  font-weight: 800;
+  letter-spacing: 1.4px;
+  text-shadow: 0 2px 5px rgba(0, 0, 0, 0.38);
+}
+
+.oc-chalk-badge {
+  pointer-events: auto;
+  border: 0;
+  border-radius: 999px;
+  padding: 2.5px 9px;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  color: #5c2d00;
+  background: linear-gradient(180deg, #ffd15c, #f49c1a);
+  box-shadow: 0 1.5px 4px rgba(0, 0, 0, 0.25);
+}
+.oc-chalk-badge.off {
+  background: rgba(255, 255, 255, 0.2);
+  color: rgba(255, 245, 230, 0.88);
+}
+
+.oc-chalk-bar-slot {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 66.3%;
+  display: flex;
+  justify-content: center;
+}
+
+/* ---- 图二头牌文字层：对齐 860×615 hero_work.jpg 复古雕花木牌 ---- */
+.oc-sign-overlay {
+  position: relative;
+  width: 100%;
+  height: 100%;
+}
+
+.oc-sign-cap-slot {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 41.7%;
+  height: 8.6%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.oc-sign-cap-text {
+  color: #f9ebc8;
+  font-size: 12px;
+  font-weight: 800;
+  letter-spacing: 1px;
+  text-shadow: 0 1px 2px rgba(24, 34, 18, 0.65);
+}
+
+.oc-sign-title-slot {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 52.2%;
+  height: 13%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.oc-sign-title {
+  margin: 0;
+  font-size: 24px;
+  font-weight: 900;
+  color: #fffaf0;
+  letter-spacing: 1.8px;
+  text-shadow: 0 2px 0 #21301e, 0 3px 8px rgba(0, 0, 0, 0.3);
+}
+
+.oc-sign-stars-slot {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 65%;
+  height: 7%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  color: #ffc52b;
+  font-size: 13.5px;
+  text-shadow: 0 1px 2px rgba(77, 42, 0, 0.55);
+}
+
+.oc-sign-bar-slot {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 73.4%;
+  display: flex;
+  justify-content: center;
+}
+
+/* ---- Layer 2 & 3：无缝连体文件夹页签 + 同心圆角暖沙底 ---- */
+.oc-body {
+  position: relative;
+  z-index: 3;
+  /* 完整覆盖底图下方 31px，让 29px 顶部圆角整条圆弧都落在实景帐篷上、不出现下半直切 */
+  margin-top: -31px;
+  padding: 11px 11px calc(12px + env(safe-area-inset-bottom, 0px));
+  /* 与内层方格纸卡 18px 圆角 + 11px 留白形成严格同心圆角（18 + 11 = 29px） */
+  border-radius: 29px 29px 0 0;
+  background: linear-gradient(180deg, #e3c6a6 0%, #e6c6a0 100%);
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.oc-body-inner {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+/* 带文件夹页签模式：暖沙外框压在实景大理石柱底沿之上 33px，完整露出 29px 同心圆角弧线 */
+.oc-body--tabbed {
+  margin-top: -66px;
+  padding: 0;
+  border-radius: 0;
+  background: transparent;
+}
+
+.oc-tabs-dock {
+  position: relative;
+  z-index: 7;
+  padding: 0 26px;
+  margin-bottom: -12px;
+  flex-shrink: 0;
+}
+
+.oc-folder-tabs {
+  display: flex;
+  align-items: flex-end;
+  gap: 6px;
+  height: 45px;
+}
+
+.oc-folder-tab {
+  flex: 1;
+  border: 0;
+  border-radius: 15px 15px 0 0;
+  height: 36px;
+  margin-bottom: 1px;
+  padding: 0 6px 1px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  font-size: 16px;
+  font-weight: 500;
+  letter-spacing: 0.4px;
+  cursor: pointer;
+  color: #6b3d1b;
+  background:
+    radial-gradient(circle at 22% 28%, rgba(255, 246, 224, 0.34), transparent 58%),
+    linear-gradient(180deg, #e8c290 0%, #c99159 100%);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 244, 222, 0.58),
+    inset 0 -3px 5px rgba(124, 72, 26, 0.14);
+  transition: flex-grow 0.16s ease, height 0.16s ease;
+  position: relative;
+  z-index: 1;
+}
+.oc-folder-tab svg {
+  color: #b46024;
+  flex-shrink: 0;
+}
+
+.oc-folder-tab.active {
+  flex: 1.34;
+  height: 46px;
+  margin-bottom: 0;
+  padding-bottom: 4px;
+  color: #543116;
+  font-weight: 500;
+  background-color: #fffae7;
+  background-image: radial-gradient(circle at 18% 35%, rgba(244, 212, 160, 0.36) 0 1.8px, transparent 2px);
+  background-size: 9px 9px;
+  background-repeat: repeat;
+  box-shadow: 0 -3px 10px rgba(72, 42, 16, 0.12);
+  z-index: 4;
+}
+
+/* 选中页签用纯色柔罩遮住右侧波点，只留左上淡淡手账波点角饰（同原版 #fffae7 纸底） */
+.oc-folder-tab.active::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: 15px 15px 0 0;
+  background: linear-gradient(112deg, transparent 0%, #fffae7 42%);
+  pointer-events: none;
+}
+.oc-folder-tab.active > * {
+  position: relative;
+  z-index: 1;
+}
+
+/* 下半暖沙外框：11px 均匀留白 + 29px 同心圆角，完整包裹内层 18px 圆角方格纸卡的左右圆肩 */
+.oc-body-floor {
+  position: relative;
+  z-index: 5;
+  margin-top: 0;
+  padding: 11px 11px calc(12px + env(safe-area-inset-bottom, 0px));
+  border-radius: 29px 29px 0 0;
+  background: linear-gradient(180deg, #e3c6a6 0%, #e6c6a0 100%);
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+/* ---- 共用中间米白方格纸卡（1:1 像素采样原版：#fffae7 奶油底 + 25.8px 虚线方格(横14.2格) + 1.7px 柔杏虚线 #f6ecda + 交点圆点 #f4e8d2） ---- */
+.oc-sheet {
+  padding: 11px 14px 10px;
+  border-radius: 18px;
+  background-color: #fffae7;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='26' height='26' viewBox='0 0 26 26'%3E%3Cg stroke='%23f6ecda' stroke-width='1.7' stroke-linecap='round' fill='none'%3E%3Cpath d='M5.4 13h2.2M18.4 13h2.2M0 13h1.1M24.9 13H26'/%3E%3Cpath d='M13 5.4v2.2M13 18.4v2.2M13 0v1.1M13 24.9V26'/%3E%3C/g%3E%3Ccircle cx='13' cy='13' r='1.35' fill='%23f4e8d2'/%3E%3C/svg%3E");
+  background-size: 25.8px 25.8px;
+  box-shadow: 0 5px 16px rgba(108, 72, 38, 0.12), inset 0 1px 0 rgba(255, 255, 255, 0.92);
+  position: relative;
+  z-index: 5;
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: none;
+}
+.oc-sheet--tabbed {
+  margin-top: 0;
+  padding-top: 13px;
+}
+.oc-sheet::-webkit-scrollbar {
+  display: none;
+  width: 0;
+  height: 0;
+}
+
+/* 方格纸顶栏工具条（职业小镇专属，对齐原版「工作委托」17px Medium 轻盈字重） */
+.oc-sheet-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.oc-sheet-heading {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 16.5px;
+  font-weight: 500;
+  color: #4f3119;
+  letter-spacing: 0.2px;
+}
+
+.oc-info-dot {
+  width: 17px;
+  height: 17px;
+  border-radius: 50%;
+  border: 1.3px solid #bf9361;
+  color: #ad7b46;
+  font-size: 10.5px;
+  font-weight: 500;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.oc-refresh-group {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.oc-ticket-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 10px;
+  min-height: 30px;
+  border-radius: 999px;
+  border: 1px solid rgba(224, 174, 110, 0.58);
+  background: rgba(255, 244, 222, 0.92);
+  color: #7c4d20;
+  font-size: 12.5px;
+  font-weight: 400;
+  cursor: pointer;
+}
+
+.oc-refresh-btn {
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  border: 1px solid #e6c699;
+  background: #fff8ea;
+  color: #965c29;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  padding: 0;
+}
+.oc-refresh-btn:active {
+  transform: scale(0.92);
+}
+
+/* ---- 轻手账设置排版（对齐原版 PingFang Regular/Medium 轻字重与舒展间距） ---- */
+.oc-paper-flow {
+  display: flex;
+  flex-direction: column;
+}
+
+.oc-sec {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.oc-sec + .oc-sec {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid rgba(226, 198, 158, 0.48);
+}
+
+.oc-sec-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 2px;
+}
+
+.oc-sec-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 500;
+  color: #9a7248;
+  letter-spacing: 0.3px;
+}
+.oc-sec-title::before {
+  content: '';
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: #f09e24;
+  flex-shrink: 0;
+}
+
+.oc-sec-note {
+  font-size: 11.5px;
+  font-weight: 400;
+  color: #ad8860;
+}
+
+.oc-field-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-height: 35px;
+  padding: 1.5px 0;
+}
+.oc-field-row--sub {
+  padding-left: 11px;
+  min-height: 35px;
+}
+
+.oc-field-main {
+  min-width: 0;
+  flex: 1;
+}
+.oc-field-label {
+  display: block;
+  font-size: 14.5px;
+  font-weight: 500;
+  color: #4f3119;
+  line-height: 1.3;
+  letter-spacing: 0.1px;
+}
+.oc-field-tip {
+  display: block;
+  font-size: 11.5px;
+  font-weight: 400;
+  color: #9b7a58;
+  margin-top: 2px;
+  line-height: 1.25;
+}
+
+/* 分段胶囊（果冻金选中态 + 柔奶油未选态，对齐原版轻盈字重） */
+.oc-seg-grid {
+  display: grid;
+  gap: 7px;
+}
+.oc-seg-grid.cols-2 {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.oc-seg-grid.cols-3 {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+.oc-seg-grid.cols-4 {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+
+.oc-seg-btn {
+  min-height: 36px;
+  padding: 4px 8px;
+  border-radius: 11px;
+  border: 1px solid #e6cfa9;
+  background: rgba(255, 252, 245, 0.92);
+  color: #6b4623;
+  font-size: 13.5px;
+  font-weight: 400;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  transition: transform 0.1s ease, border-color 0.12s ease, background 0.12s ease;
+}
+.oc-seg-btn:active {
+  transform: scale(0.97);
+}
+.oc-seg-btn.on {
+  border-color: #f39a16;
+  background: linear-gradient(180deg, #ffdb74 0%, #fca925 100%);
+  color: #522800;
+  font-weight: 500;
+  box-shadow:
+    0 2px 6px rgba(244, 153, 20, 0.22),
+    inset 0 1px 0 rgba(255, 250, 232, 0.78);
+}
+
+/* 轻手账步进胶囊（− [数字] +，数字 Medium 500 更优雅） */
+.oc-stepper {
+  display: inline-flex;
+  align-items: center;
+  height: 31px;
+  padding: 2px;
+  border-radius: 999px;
+  background: rgba(244, 230, 206, 0.68);
+  border: 1px solid #e5cca4;
+  flex-shrink: 0;
+}
+
+.oc-step-btn {
+  width: 25px;
+  height: 25px;
+  border-radius: 50%;
+  border: 0;
+  background: #fffcf6;
+  color: #8b5626;
+  font-size: 15px;
+  font-weight: 400;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  padding: 0;
+  box-shadow: 0 1px 2px rgba(108, 72, 32, 0.1);
+}
+.oc-step-btn:active:not(:disabled) {
+  transform: scale(0.9);
+}
+.oc-step-btn:disabled {
+  opacity: 0.36;
+  cursor: default;
+  box-shadow: none;
+}
+
+.oc-step-val-wrap {
+  display: inline-flex;
+  align-items: baseline;
+  justify-content: center;
+  min-width: 50px;
+  padding: 0 4px;
+}
+
+.oc-step-input {
+  width: 48px;
+  border: 0;
+  background: transparent;
+  text-align: center;
+  font-size: 16px;
+  font-weight: 500;
+  color: #4f2f16;
+  padding: 0;
+  margin: 0;
+  outline: none;
+  font-variant-numeric: tabular-nums;
+}
+
+.oc-step-val-wrap.has-suffix .oc-step-input {
+  width: 28px;
+  text-align: right;
+  padding-right: 1px;
+}
+
+.oc-step-suffix {
+  font-size: 12px;
+  font-weight: 400;
+  color: #8f6942;
+  margin-left: 1px;
+}
+
+/* 暖米色胶囊下拉与文本输入（font-size 16px 防 iOS 放大，Medium 500 轻盈字重） */
+.oc-select,
+.oc-input {
+  font-size: 16px;
+  font-weight: 500;
+  color: #4f2f16;
+  background: rgba(244, 230, 206, 0.6);
+  border: 1px solid #e5cca4;
+  border-radius: 999px;
+  padding: 3px 12px;
+  height: 33px;
+  max-width: 176px;
+}
+.oc-input--text {
+  width: 158px;
+  border-radius: 10px;
+  background: #fffdf8;
+}
+
+/* ---- 共用底部固定短卡片（1:1 对齐真机放大实测：#fff7dd、160px 高、白贴纸格、无描边果冻钮） ---- */
+.oc-detail {
+  margin-top: 11px;
+  height: 154px;
+  padding: 15px 14px 13px;
+  border-radius: 20px;
+  background: #fff7dd;
+  box-shadow: 0 6px 18px rgba(96, 63, 32, 0.13), inset 0 1px 0 rgba(255, 255, 255, 0.94);
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  flex-shrink: 0;
+}
+
+/* 右上叠挂宠物立绘：稳落卡片右上角 */
+.oc-pet-float {
+  position: absolute;
+  right: 7px;
+  top: -12px;
+  width: 72px;
+  height: 78px;
+  object-fit: contain;
+  object-position: center bottom;
+  pointer-events: none;
+  filter: drop-shadow(0 4px 6px rgba(90, 56, 22, 0.18));
+  z-index: 3;
+}
+
+.oc-detail-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+  padding-right: 68px;
+}
+
+.oc-detail-title-wrap {
+  min-width: 0;
+  flex: 1;
+}
+
+.oc-detail h2.oc-detail-title {
+  margin: 0;
+  font-size: 17px;
+  font-weight: 500;
+  color: #563210;
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  line-height: 1.25;
+  letter-spacing: 0.2px;
+}
+
+.oc-detail-sub {
+  font-size: 12.5px;
+  font-weight: 400;
+  color: #704922;
+  flex-shrink: 0;
+}
+
+.oc-meta-row {
+  margin-top: 7.5px;
+  display: flex;
+  align-items: center;
+  flex-wrap: nowrap;
+  gap: 13px;
+  font-size: 13px;
+  font-weight: 400;
+  color: #6b431e;
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+.oc-meta-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 3.5px;
+  flex-shrink: 0;
+}
+.oc-meta-item svg {
+  color: #9e6734;
+  flex-shrink: 0;
+}
+.oc-meta-item img {
+  width: 15.5px;
+  height: 15.5px;
+  object-fit: contain;
+}
+
+/* 图二专属：「雇佣+」圆形头像按钮（柔暖细边 + 干净内文，不压主视觉） */
+.oc-hire-slot {
+  border: 0;
+  background: transparent;
+  padding: 0;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  flex-shrink: 0;
+  margin-top: -4px;
+}
+
+.oc-hire-avatar {
+  width: 48px;
+  height: 48px;
+  border-radius: 50%;
+  border: 2px solid #e6d0ac;
+  background: radial-gradient(circle at 50% 35%, #fcf4e4, #eddcb9);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #8f653b;
+  font-size: 10.5px;
+  font-weight: 500;
+  overflow: hidden;
+  padding: 2px 3px 7px;
+  text-align: center;
+  line-height: 1.1;
+}
+.oc-hire-slot.active .oc-hire-avatar {
+  border-color: #eab564;
+  background: radial-gradient(circle at 50% 35%, #fff9eb, #f7e1b3);
+  color: #633910;
+}
+
+.oc-hire-ribbon {
+  margin-top: -11px;
+  padding: 1.5px 8px;
+  border-radius: 999px;
+  background: #cfa773;
+  color: #fffaf2;
+  font-size: 9.5px;
+  font-weight: 500;
+  letter-spacing: 0.2px;
+  box-shadow: 0 2px 4px rgba(92, 59, 25, 0.16);
+}
+.oc-hire-slot.active .oc-hire-ribbon {
+  background: linear-gradient(180deg, #ffaf2c, #ea8408);
+}
+
+/* 底部 1:1 托盘 + 果冻橙钮行 */
+.oc-action-row {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  height: 64px;
+}
+
+.oc-tray {
+  flex: 1;
+  min-width: 0;
+  height: 64px;
+  padding: 0 10px;
+  border-radius: 14px;
+  background: rgba(234, 218, 190, 0.48);
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+
+.oc-tray-status {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  width: 32px;
+  flex-shrink: 0;
+  font-size: 11.5px;
+  font-weight: 400;
+  color: #6e4822;
+}
+.oc-tray-dot {
+  width: 15px;
+  height: 15px;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 9.5px;
+  font-weight: 700;
+  color: #fff;
+  background: #3aa957;
+}
+.oc-tray-dot.warn {
+  background: #d94b3d;
+}
+
+/* 1:1 原版白边贴纸小方格（2.2px 纯白外框 + 柔暖投影 + 淡格纹底衬 + 轻盈右下角标） */
+.oc-sq-tile {
+  position: relative;
+  width: 47px;
+  height: 47px;
+  border-radius: 12px;
+  border: 2.2px solid #ffffff;
+  background-color: #f6efe0;
+  box-shadow: 0 2px 6px rgba(168, 128, 72, 0.22);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  cursor: pointer;
+  flex-shrink: 0;
+  overflow: hidden;
+  transition: transform 0.1s ease;
+}
+.oc-sq-tile:active {
+  transform: scale(0.94);
+}
+.oc-sq-tile.on.tone-peach {
+  background-color: #ffe8d2;
+  background-image:
+    linear-gradient(45deg, rgba(255, 255, 255, 0.36) 25%, transparent 25%, transparent 75%, rgba(255, 255, 255, 0.36) 75%),
+    linear-gradient(45deg, rgba(255, 255, 255, 0.36) 25%, transparent 25%, transparent 75%, rgba(255, 255, 255, 0.36) 75%);
+  background-size: 12px 12px;
+  background-position: 0 0, 6px 6px;
+}
+.oc-sq-tile.on.tone-lavender {
+  background-color: #ebe0fa;
+  background-image:
+    linear-gradient(45deg, rgba(255, 255, 255, 0.38) 25%, transparent 25%, transparent 75%, rgba(255, 255, 255, 0.38) 75%),
+    linear-gradient(45deg, rgba(255, 255, 255, 0.38) 25%, transparent 25%, transparent 75%, rgba(255, 255, 255, 0.38) 75%);
+  background-size: 12px 12px;
+  background-position: 0 0, 6px 6px;
+}
+.oc-sq-tile.on.tone-sky {
+  background-color: #d9edfc;
+  background-image:
+    linear-gradient(45deg, rgba(255, 255, 255, 0.4) 25%, transparent 25%, transparent 75%, rgba(255, 255, 255, 0.4) 75%),
+    linear-gradient(45deg, rgba(255, 255, 255, 0.4) 25%, transparent 25%, transparent 75%, rgba(255, 255, 255, 0.4) 75%);
+  background-size: 12px 12px;
+  background-position: 0 0, 6px 6px;
+}
+.oc-sq-tile.on.tone-gold {
+  background-color: #ffe1d4;
+  background-image:
+    linear-gradient(45deg, rgba(255, 255, 255, 0.38) 25%, transparent 25%, transparent 75%, rgba(255, 255, 255, 0.38) 75%),
+    linear-gradient(45deg, rgba(255, 255, 255, 0.38) 25%, transparent 25%, transparent 75%, rgba(255, 255, 255, 0.38) 75%);
+  background-size: 12px 12px;
+  background-position: 0 0, 6px 6px;
+}
+.oc-sq-tile:not(.on) {
+  opacity: 0.72;
+  filter: grayscale(0.28);
+}
+.oc-sq-tile img {
+  width: 31px;
+  height: 31px;
+  object-fit: contain;
+  margin-bottom: 3px;
+  filter: drop-shadow(0 1.5px 2px rgba(96, 58, 22, 0.14));
+}
+.oc-sq-tile-val {
+  position: absolute;
+  right: 1px;
+  bottom: 0;
+  padding: 0 4.5px;
+  border-radius: 6px 0 8px 0;
+  background: rgba(255, 250, 238, 0.88);
+  color: #b85d10;
+  font-size: 10px;
+  font-weight: 500;
+  line-height: 1.35;
+}
+.oc-sq-tile:not(.on) .oc-sq-tile-val {
+  color: #8f775d;
+}
+
+/* 1:1 原版无外描边果冻橙主按钮（舒展 108×46 + Regular 400 轻字 + 左上果冻双高光） */
+.oc-cta-btn {
+  position: relative;
+  min-width: 108px;
+  height: 46px;
+  padding: 0 16px;
+  border: 0;
+  border-radius: 14px;
+  background: linear-gradient(180deg, #ffba30 0%, #ff9b12 56%, #f48604 100%);
+  box-shadow:
+    0 2.5px 0 #dc7804,
+    0 5px 12px rgba(226, 122, 0, 0.22),
+    inset 0 1.5px 0 rgba(255, 248, 224, 0.7);
+  color: #4c2706;
+  font-size: 16.5px;
+  font-weight: 400;
+  letter-spacing: 0.4px;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: transform 0.1s ease, box-shadow 0.1s ease;
+}
+.oc-cta-btn::before {
+  content: '';
+  position: absolute;
+  left: 8px;
+  top: 6px;
+  width: 7px;
+  height: 4px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.62);
+  transform: rotate(-30deg);
+  pointer-events: none;
+}
+.oc-cta-btn.off {
+  background: linear-gradient(180deg, #e2d3bc 0%, #cbb79a 100%);
+  box-shadow: 0 2.5px 0 #a38e70;
+  color: #5d462e;
+}
+.oc-cta-btn:active {
+  transform: translateY(2px);
+}
+
+/* ---- 雇佣好友选择浮层弹窗 ---- */
+.oc-modal-mask {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  background: rgba(32, 20, 10, 0.48);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 18px;
+}
+
+.oc-modal {
+  width: 100%;
+  max-width: 360px;
+  border-radius: 20px;
+  background: #fff9ee;
+  border: 1.5px solid #e7cfa8;
+  box-shadow: 0 18px 40px rgba(42, 24, 8, 0.32);
+  padding: 15px 15px 14px;
+  color: #4b311d;
+}
+
+.oc-modal-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 10px;
+}
+.oc-modal-head h3 {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 800;
+  color: #482d18;
+}
+.oc-modal-close {
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  border: 1px solid #e4caa0;
+  background: #fff4df;
+  color: #8c5c2e;
+  font-size: 18px;
+  font-weight: 700;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+}
+
+.oc-modal-list {
+  border-top: 1px dashed rgba(212, 184, 144, 0.58);
+  padding-top: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.oc-friend-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 10px;
+}
+.oc-friend-chip {
+  min-height: 32px;
+  padding: 3px 11px;
+  border-radius: 999px;
+  border: 1px solid #e2caa2;
+  background: #fffdf8;
+  color: #6b4726;
+  font-size: 12.5px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.oc-friend-chip.on {
+  border-color: #f39815;
+  background: linear-gradient(180deg, #ffda73, #f9ad29);
+  color: #4e2700;
+}
+
+/* ---- 首页底部 Deck 可点击直达学习/打工设置 ---- */
+.drawer.is-clickable {
+  cursor: pointer;
+}
+.drawer.is-clickable:active {
+  transform: scale(0.985);
+}
+.dtitle-go {
+  margin-left: 5px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: rgba(255, 152, 16, 0.2);
+  color: #a65200;
+  font-size: 10px;
+  font-weight: 800;
+  line-height: 1.4;
+}
+
+/* 设置页快捷跳转横幅 */
+.oc-set-banner {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 10px;
+  margin: 0 0 14px;
+}
+.oc-set-card {
+  border: 1.5px solid #ead8bc;
+  border-radius: 14px;
+  padding: 11px 12px;
+  background: linear-gradient(180deg, #fffbf2 0%, #faeed9 100%);
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  cursor: pointer;
+  text-align: left;
+  min-height: 54px;
+  color: #4d3018;
+}
+.oc-set-card:active {
+  transform: scale(0.98);
+}
+.oc-set-card img {
+  width: 28px;
+  height: 28px;
+  object-fit: contain;
+  flex-shrink: 0;
+}
+.oc-set-card strong {
+  display: block;
+  font-size: 14px;
+  font-weight: 800;
+}
+.oc-set-card span {
+  display: block;
+  font-size: 11.5px;
+  color: #8c6a47;
+  margin-top: 1px;
+}

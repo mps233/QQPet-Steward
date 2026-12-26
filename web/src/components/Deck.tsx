@@ -28,8 +28,15 @@ const ICON: Record<string, string> = {
 /** 等待中/已停止：地球（旧版 的 RUNICON_DEFAULT —— 文件名是 globe 不是 earth） */
 const ICON_IDLE = '/qp-icons/official/globe.png'
 
-/** 底部抽屉（官方 x=215 y=728）：当前在做什么 + 倒计时 + 今日统计 */
-export function Deck({ data }: { data: Data }) {
+/** 底部抽屉（官方 x=215 y=728）：当前在做什么 + 倒计时 + 今日统计。
+ *  上课中点击直达宠物学园学习设置，打工中点击直达职业小镇打工设置。 */
+export function Deck({
+  data,
+  onOpenActivity,
+}: {
+  data: Data
+  onOpenActivity?: (target: 'school' | 'work') => void
+}) {
   const sch = data.scheduler
   const uptime = useUptime(sch)
   const { nextRemaining, workRemaining } = useCountdowns(data)
@@ -60,6 +67,20 @@ export function Deck({ data }: { data: Data }) {
   const busyEta = etaKind && remain != null && remain > 0 ? etaKind : ''
   const finishing = etaKind && !busyEta && !curTask && remain != null ? etaKind : ''
   const stateKey = busyEta || curTask || finishing
+
+  // 学习中/打工中点击底栏直达对应 1:1 复刻配置页（同时兼容 pending_key）
+  const activityTarget: 'school' | 'work' | null =
+    !running || qStarting
+      ? null
+      : stateKey === '上课' || stateKey === '学习' || q.pending_key === 'school'
+        ? 'school'
+        : stateKey === '打工' ||
+            stateKey === '雇佣打工' ||
+            stateKey === '雇佣好友' ||
+            stateKey === '被雇佣检查' ||
+            q.pending_key === 'work'
+          ? 'work'
+          : null
 
   const icon = assetUrl(running && !qStarting && stateKey ? (ICON[stateKey] ?? ICON_IDLE) : ICON_IDLE)
   const state = !running ? '未托管' : qStarting ? '启动中' : stateKey ? `${stateKey}中` : '等待中'
@@ -105,7 +126,34 @@ export function Deck({ data }: { data: Data }) {
 
   return (
     <div className="flt deck">
-      <div className="flt drawer" id="runnerCard">
+      <div
+        className={'flt drawer' + (activityTarget ? ' is-clickable' : '')}
+        id="runnerCard"
+        role={activityTarget ? 'button' : undefined}
+        tabIndex={activityTarget ? 0 : undefined}
+        title={
+          activityTarget === 'school'
+            ? '点击进入学习设置'
+            : activityTarget === 'work'
+              ? '点击进入打工设置'
+              : undefined
+        }
+        onClick={
+          activityTarget && onOpenActivity
+            ? () => onOpenActivity(activityTarget)
+            : undefined
+        }
+        onKeyDown={
+          activityTarget && onOpenActivity
+            ? (e) => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                  e.preventDefault()
+                  onOpenActivity(activityTarget)
+                }
+              }
+            : undefined
+        }
+      >
         <img
           className="dico"
           id="runnerIcon"
@@ -118,6 +166,11 @@ export function Deck({ data }: { data: Data }) {
           <div className="dtitle">
             <span className={'dot' + (running ? ' on' : ' off')} id="runnerDot" />
             <span id="runnerState">{state}</span>
+            {activityTarget ? (
+              <span className="dtitle-go">
+                {activityTarget === 'school' ? '学园设置 ›' : '小镇设置 ›'}
+              </span>
+            ) : null}
           </div>
           {/* 剩余时间单独成行（原先在 .dtitle 里、被 .dhint{display:none} 关掉了）。
               为什么不放回标题行：.drawer 只有 62u 宽（390px 屏约 67px），

@@ -350,6 +350,18 @@ class SchoolScenario(DeviceScenario):
         if source is not None and not completed:
             if self.dev.find_xpath('//*[@content-desc="进阶学习"]', source):
                 completed = True
+        try:
+            from src.pet_avatar import capture_pet_from_outdoor_screen
+            cta_cy = None
+            bot_y0 = int(h * 0.78)
+            for t, _x, y, _s in rows:
+                flat = t.replace(' ', '')
+                if any(k in flat for k in ('去学习', '学习中', '进阶学习', '体力不足', '清洁不足')):
+                    cta_cy = bot_y0 + y
+                    break
+            capture_pet_from_outdoor_screen(screen, cta_cy=cta_cy)
+        except Exception:
+            pass
         return mins, completed, name
 
     def _select_course_v2(self, source=None) -> None:

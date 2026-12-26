@@ -396,6 +396,19 @@ def _local_control_authorized(handler) -> bool:
     return len(key) >= 32 and hmac.compare_digest(credential, key)
 
 
+def _spawned_child_alive(pid: int) -> bool:
+    """判断刚拉起的子进程是否真在运行（POSIX 下用 WNOHANG 避开僵尸进程误判）。"""
+    if os.name != 'nt':
+        try:
+            waited_pid, _ = os.waitpid(pid, os.WNOHANG)
+            if waited_pid == pid:
+                return False
+            return True
+        except (ChildProcessError, OSError):
+            pass
+    return runtime_process.pid_alive(pid)
+
+
 def scheduler_start() -> dict:
     """从仪表盘启动调度器：独立会话进程，输出追加到 runs/runner_console.log。
 
@@ -414,7 +427,7 @@ def scheduler_start() -> dict:
     except Exception as e:
         return {'ok': False, 'msg': f'无法准备调度器命令: {e}'}
     try:
-        runtime_process.spawn_detached_scheduler(
+        spawned = runtime_process.spawn_detached_scheduler(
             command,
             cwd=APP_ROOT,
             log_path=RUNS / 'runner_console.log',
@@ -425,14 +438,30 @@ def scheduler_start() -> dict:
         )
     except Exception as e:
         return {'ok': False, 'msg': f'启动失败: {e}'}
-    deadline = time.time() + 8
+    # 冻结版（macOS/Windows PyInstaller）刚更新完或冷启动导入 onnxruntime/cv2/rapidocr
+    # 常超过 8 秒才写 runner.pid：拉长等待窗口并同时监控刚拉起的子进程 PID ——
+    # 子进程已崩溃退出就立刻失败；超时但子进程仍活着则视为初始化中，避免误报失败。
+    deadline = time.time() + 20
     while time.time() < deadline:
         time.sleep(0.5)
         info = scheduler_info()
         if info['alive']:
             audit('调度器启动（来自仪表盘）')
             return {'ok': True, 'msg': f"已启动（PID {info['pid']}）", 'scheduler': info}
-    return {'ok': False, 'msg': '启动后 8 秒内未检测到进程，请看 runs/runner_console.log'}
+        if not _spawned_child_alive(spawned.pid):
+            info = scheduler_info()
+            if info['alive']:
+                audit('调度器启动（来自仪表盘）')
+                return {'ok': True, 'msg': f"已启动（PID {info['pid']}）", 'scheduler': info}
+            return {'ok': False, 'msg': '调度器启动后很快退出，请看 runs/runner_console.log'}
+    if _spawned_child_alive(spawned.pid):
+        audit('调度器启动（来自仪表盘，初始化中）')
+        return {
+            'ok': True,
+            'msg': f'正在初始化（PID {spawned.pid}）',
+            'scheduler': {'alive': True, 'pid': spawned.pid, 'uptime': ''},
+        }
+    return {'ok': False, 'msg': '启动后 20 秒内未检测到进程，请看 runs/runner_console.log'}
 
 
 PAUSE_SIGNAL = RUNS / 'pause.signal'
@@ -1949,6 +1978,20 @@ def adb_connect(addr: str) -> dict:
         return {'ok': False, 'msg': f'执行失败：{e}'}
 
 
+def _pet_avatar_url() -> str:
+    """返回当前缓存宠物立绘 URL，并低频后台检查手机是否有新换装快照。"""
+    try:
+        from src.pet_avatar import current_avatar_version, maybe_sync_async
+        configured, serial = _adb_settings()
+        resolved, _ = _resolve_adb(configured)
+        if resolved:
+            maybe_sync_async(resolved, serial)
+        ver = current_avatar_version()
+        return f'/api/pet-avatar?v={ver}' if ver else ''
+    except Exception:
+        return ''
+
+
 def build_data() -> dict:
     log_lines = []
     p = today_log_path()
@@ -1978,6 +2021,7 @@ def build_data() -> dict:
         'app': {'version': app_version()},
         'friends': list_friends(),
         'onboarding': onboarding_status(),
+        'pet_avatar': _pet_avatar_url(),
         # 访问权限卡（设置 → 访问码）用；不回传访问码本身
         'access': {'custom': is_custom_key(key_file),
                    'min_length': MIN_KEY_LENGTH},
@@ -2560,6 +2604,13 @@ class Handler(BaseHTTPRequestHandler):
             elif path == '/api/data':
                 body = json.dumps(build_data(), ensure_ascii=False).encode('utf-8')
                 self._send(200, 'application/json; charset=utf-8', body)
+            elif path == '/api/pet-avatar':
+                from src.pet_avatar import PET_AVATAR_FILE
+                if PET_AVATAR_FILE.is_file():
+                    self._send(200, 'image/png', PET_AVATAR_FILE.read_bytes(),
+                               cache='private, max-age=86400')
+                else:
+                    self._send(404, 'text/plain', b'not found')
             elif path == '/api/update':
                 body = json.dumps(update_bridge_state(), ensure_ascii=False).encode('utf-8')
                 self._send(200, 'application/json; charset=utf-8', body)

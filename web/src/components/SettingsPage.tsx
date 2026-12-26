@@ -605,6 +605,7 @@ export function SettingsPage({
   onOpen,
   onBackSub,
   onOnboarding,
+  onOpenOutdoor,
 }: {
   editable: Record<string, unknown>
   /** 访问权限状态（设置 → 仪表盘访问码 用） */
@@ -618,6 +619,7 @@ export function SettingsPage({
   onOpen: (id: string) => void
   onBackSub: () => void
   onOnboarding?: () => void
+  onOpenOutdoor?: (target: 'school' | 'work') => void
 }) {
   /** 开关的乐观值 + 保存锁（与 NotifyPage 同一套写法）：保存是异步的，
    *  等下一轮 `/api/data` 回来才算数的话，开关会"点一下弹回去"。
@@ -676,6 +678,32 @@ export function SettingsPage({
       <>
         <NavHead title="设置" onBack={onExit} />
         <div className="set-page" id="setMenu">
+          {onOpenOutdoor ? (
+            <div className="oc-set-banner">
+              <button
+                type="button"
+                className="oc-set-card"
+                onClick={() => onOpenOutdoor('school')}
+              >
+                <img src={assetUrl('/qp-icons/official/study_book.png')} alt="" />
+                <div>
+                  <strong>宠物学园</strong>
+                  <span>可视化学习设置</span>
+                </div>
+              </button>
+              <button
+                type="button"
+                className="oc-set-card"
+                onClick={() => onOpenOutdoor('work')}
+              >
+                <img src={assetUrl('/qp-icons/official/work_coin.png')} alt="" />
+                <div>
+                  <strong>职业小镇</strong>
+                  <span>可视化打工设置</span>
+                </div>
+              </button>
+            </div>
+          ) : null}
           {onOnboarding ? (
             <section className="set-sec">
               <h3>使用帮助</h3>

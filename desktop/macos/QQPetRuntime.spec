@@ -23,7 +23,7 @@ datas = [
 binaries = []
 hiddenimports = [
     "dashboard", "scenarios.runner", "tools.career_sync", "src.runtime_process",
-    "src.preview_bridge",
+    "src.preview_bridge", "src.pet_avatar",
     "onnxruntime", "rapidocr.inference_engine.onnxruntime.main",
     "qrcode", "onepush", "frida_tools",
 ]

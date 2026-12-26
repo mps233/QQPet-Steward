@@ -27,6 +27,8 @@ import './styles/onboarding.css'
 import './styles/toast.css'
 // 总览右上角的更新入口与更新日志弹层（只在 Tauri 壳内显示）
 import './styles/update.css'
+// 宠物学园（学习设置）& 职业小镇（打工设置）—— 1:1 复刻新版出门界面（独立命名空间 .oc-*）
+import './styles/outdoor-config.css'
 
 installStageUnit()
 

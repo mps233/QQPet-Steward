@@ -43,6 +43,8 @@ export interface Data {
   /** 访问权限状态（设置 → 访问码 用；不含访问码本身） */
   access?: AccessInfo
   onboarding?: OnboardingStatus
+  /** 从手机 QQ ActionSnapshots 自动同步的真实宠物立绘 URL（换装后自动带新 ?v=） */
+  pet_avatar?: string
   /** 应用版本（设置页底部显示；手机端只能从这里看版本号） */
   app?: { version?: string }
 }

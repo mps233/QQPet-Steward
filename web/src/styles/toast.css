@@ -69,7 +69,8 @@
   animation-name: qp-toast-rise;
 }
 
-/* 错误态：同一套奶油玻璃结构，压向暖红；与 .ob-error / 设置页错误色同一族 */
+/* 错误态：同一套奶油玻璃结构，压向暖红；与 .ob-error / 设置页错误色同一族。
+   常驻错误允许点击任意位置或右侧 × 关闭，避免过期报错一直挡住页面。 */
 .qp-toast--error {
   --toast-bg: linear-gradient(180deg, rgba(255, 255, 255, .45), rgba(255, 255, 255, 0) 58%),
               rgba(255, 244, 238, .97);
@@ -80,6 +81,31 @@
   --toast-ico-bg: #F9DCD2;
   --toast-ico-line: rgba(165, 54, 44, .30);
   --toast-ico-ink: #A5362C;
+  padding-right: 8px;
+  pointer-events: auto;
+  cursor: pointer;
+}
+
+.qp-toast__close {
+  flex: none;
+  width: 22px;
+  height: 22px;
+  margin-left: 2px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--toast-ico-ink);
+  font: 600 15px/1 -apple-system, BlinkMacSystemFont, sans-serif;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  opacity: .72;
+}
+.qp-toast__close:hover,
+.qp-toast__close:active {
+  opacity: 1;
+  background: rgba(165, 54, 44, .12);
 }
 
 .qp-toast__ico {

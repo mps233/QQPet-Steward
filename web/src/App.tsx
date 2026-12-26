@@ -10,12 +10,14 @@ import { NavHead } from './components/NavHead'
 import { NotifyPage } from './components/NotifyPage'
 import { Onboarding } from './components/Onboarding'
 import { PlanPage } from './components/PlanPage'
+import { SchoolConfigPage } from './components/SchoolConfigPage'
 import { SettingsPage } from './components/SettingsPage'
 import { UpdateBadge } from './components/UpdateBadge'
+import { WorkConfigPage } from './components/WorkConfigPage'
 import { useData } from './lib/useData'
 import { useScene } from './lib/useScene'
 import { useTheme } from './lib/useTheme'
-import { showToast } from './lib/toast'
+import { clearToast, getToastSnapshot, showToast } from './lib/toast'
 import { readConnection } from './lib/connection'
 
 /** 前端外壳：页面切换 + 全部内页（总览 / 冒险 / 职业 / 日志 / 通知 / 设置 / 实时画面）。
@@ -120,7 +122,7 @@ function DashboardApp({ onLoginRequired }: { onLoginRequired: () => void }) {
    *  界面状态必须照着 URL 重建，"栈里有什么就能退到什么"才成立。 */
   const parseLoc = useCallback(() => {
     const sp = new URLSearchParams(location.search)
-    const known: PageKey[] = ['main', 'adv', 'plan', 'log', 'notify', 'set', 'shot']
+    const known: PageKey[] = ['main', 'adv', 'plan', 'log', 'notify', 'set', 'shot', 'school', 'work']
     const t = sp.get('tab') as PageKey | null
     return {
       page: (t && known.includes(t) ? t : 'main') as PageKey,
@@ -539,6 +541,10 @@ function DashboardApp({ onLoginRequired }: { onLoginRequired: () => void }) {
     } else if (page === 'shot') {
       // 实时画面页头是暖白半透明（见 live.css），同样跟着内页白底会露白带。
       want = '#FFFAF1'
+    } else if (page === 'school') {
+      want = '#AF8D74'
+    } else if (page === 'work') {
+      want = '#BAADA4'
     }
     // 背景选择面板开着时，页身被 .bgmask 压暗 42%，但那条带是系统画的、DOM 盖不到。
     // 不把它的颜色一起压暗，面板一打开顶部就会亮一条（用户实报）。
@@ -574,23 +580,42 @@ function DashboardApp({ onLoginRequired }: { onLoginRequired: () => void }) {
    * 现在：错误走底部 toast；**失败信息不自动消失**（成功才 1.8 秒后清），
    * 保证用户来得及读。见 docs/review/01-p0-交互急救.md 缺陷 2。
    */
+  // 记录最近一次启停失败的常驻 toast：当轮询发现调度器实际已进入期望状态
+  // （如冷启动超 8 秒后进程最终起起来了）时自动清掉这条过期报错。
+  const runnerErrRef = useRef<{ kind: 'start' | 'stop'; id: number } | null>(null)
+  const schedAlive = data?.scheduler?.alive
+  useEffect(() => {
+    const err = runnerErrRef.current
+    if (!err || schedAlive === undefined) return
+    const resolved = err.kind === 'start' ? schedAlive : !schedAlive
+    if (resolved) {
+      if (getToastSnapshot().bottom?.id === err.id) {
+        clearToast('bottom')
+      }
+      runnerErrRef.current = null
+    }
+  }, [schedAlive])
+
   const runRunnerAction = async (kind: 'start' | 'stop') => {
     setBusy(kind)
     try {
       await (kind === 'start' ? runnerStart() : runnerStop())
+      runnerErrRef.current = null
       showToast(kind === 'start' ? '调度器启动中…' : '调度器停止中…', {
         placement: 'bottom',
         icon: 'paw',
         duration: 1800,
       })
     } catch (e) {
-      // duration: 0 —— 失败信息必须留在屏幕上，直到被下一条覆盖
-      showToast(`${kind === 'start' ? '启动' : '停止'}失败：${String(e)}`, {
+      // duration: 0 —— 失败信息留在屏幕上（可点击关闭，调度器恢复到期望状态也会自动清掉）
+      const msg = e instanceof Error ? e.message : String(e)
+      const id = showToast(`${kind === 'start' ? '启动' : '停止'}失败：${msg}`, {
         placement: 'bottom',
         tone: 'error',
         icon: 'error',
         duration: 0,
       })
+      runnerErrRef.current = { kind, id }
     } finally {
       window.setTimeout(() => {
         setBusy('')
@@ -782,6 +807,32 @@ function DashboardApp({ onLoginRequired }: { onLoginRequired: () => void }) {
         </section>
       )
     }
+    if (p === 'school') {
+      return (
+        <section className="card" data-page="school">
+          <SchoolConfigPage
+            data={d}
+            onSave={saveOne}
+            onBack={() => go('main')}
+            onOpenWork={() => go('work')}
+            onOpenPlan={() => go('plan')}
+          />
+        </section>
+      )
+    }
+    if (p === 'work') {
+      return (
+        <section className="card" data-page="work">
+          <WorkConfigPage
+            data={d}
+            onSave={saveOne}
+            onBack={() => go('main')}
+            onOpenSchool={() => go('school')}
+            onOpenPlan={() => go('plan')}
+          />
+        </section>
+      )
+    }
     if (p === 'set') {
       return (
         <section className="card" data-page="set">
@@ -795,6 +846,7 @@ function DashboardApp({ onLoginRequired }: { onLoginRequired: () => void }) {
             onOpen={(id) => openSub('grp', id)}
             onBackSub={backSub}
             onOnboarding={openGuide}
+            onOpenOutdoor={(t) => go(t)}
           />
         </section>
       )

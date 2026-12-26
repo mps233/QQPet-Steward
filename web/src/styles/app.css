@@ -1953,6 +1953,18 @@ html[data-page="adv"]:not([data-page="main"]){background-color:#FAF0DA}
 /* 实时画面页头是暖白半透明（见 live.css），PWA 顶部同样不能露白。 */
 html[data-page="shot"]:not([data-page="main"]){background-color:#FFFAF1}
 
+/* iOS 主屏 PWA（black-translucent + viewport-fit=cover）底部空带根治：
+   iOS WebKit 在 standalone + black-translucent 下会把 html 的 `height: 100%`
+   算少一条状态栏高度（~59px），导致整页内容在物理屏底提前 59px 结束、露出底色横带。
+   在 standalone 下显式用 `100vh`（物理整屏高），让所有页面都完整贴底到 Home 指示条。 */
+@media (display-mode: standalone){
+  html,
+  body{
+    height:100vh;
+    min-height:100vh;
+  }
+}
+
 /* React 版的挂载点。旧版没有这一层（`.app` 直接挂在 `body` 下）。
    注意两种改法的区别：
    - `height:100%` 只修高度链（实测 html/body/#root/.app 都是 813、body 不可滚，

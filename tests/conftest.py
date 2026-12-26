@@ -52,6 +52,8 @@ _PATCH_MODULES = (
     # 测试里的 Worker 会读到真实 bot 的 offset（看起来"没收到消息"），
     # 更糟的是可能把它写坏。
     'src.tg_bot',
+    # 从手机 QQ ActionSnapshots 同步的真实宠物立绘缓存 runs/my_pet_avatar.*
+    'src.pet_avatar',
 )
 
 

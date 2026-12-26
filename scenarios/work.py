@@ -629,6 +629,17 @@ class WorkScenario(DeviceScenario):
             or find_text(results, '纪念卡')
         )
         if has_v2:
+            try:
+                from src.pet_avatar import capture_pet_from_outdoor_screen
+                cta_hit = (
+                    find_text(results, '开始打工')
+                    or find_text(results, '打工中')
+                    or find_text(results, '体力不足')
+                    or find_text(results, '清洁不足')
+                )
+                capture_pet_from_outdoor_screen(screen, cta_cy=cta_hit[1] if cta_hit else None)
+            except Exception:
+                pass
             h, w = screen.shape[:2]
             cx = w / 2
             top_hits = []

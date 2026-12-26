@@ -616,3 +616,54 @@ def test_scheduler_start_uses_active_data_root_for_child_env(monkeypatch, tmp_pa
     assert paths.root == root
     assert env[rp.DATA_DIR_ENV] == str(root)
     assert env[rp.PORTABLE_ENV] == "1"
+
+
+def test_scheduler_start_succeeds_when_child_still_initializing_at_deadline(monkeypatch, tmp_path):
+    """Cold-starting a frozen runtime can take >8s before writing runner.pid;
+    if the spawned child is still alive at deadline, do not falsely report failure."""
+    import dashboard
+
+    monkeypatch.setattr(dashboard, "RUNS", tmp_path / "runs")
+    monkeypatch.setattr(dashboard, "APP_ROOT", tmp_path)
+    monkeypatch.setattr(dashboard, "scheduler_info", lambda: {"alive": False, "pid": None, "uptime": ""})
+    monkeypatch.setattr(dashboard, "audit", lambda *_a, **_kw: None)
+    monkeypatch.setattr(rp, "build_scheduler_argv", lambda *_a, **_kw: ["fake-runner"])
+    monkeypatch.setattr(
+        rp,
+        "spawn_detached_scheduler",
+        lambda *_a, **_kw: rp.SpawnedProcess(pid=42424, argv=("fake-runner",), log_path=tmp_path / "runs" / "runner_console.log"),
+    )
+    monkeypatch.setattr(dashboard, "_spawned_child_alive", lambda pid: pid == 42424)
+    now = [1000.0]
+    monkeypatch.setattr(dashboard.time, "time", lambda: now[0])
+    monkeypatch.setattr(dashboard.time, "sleep", lambda s: now.__setitem__(0, now[0] + s))
+
+    res = dashboard.scheduler_start()
+    assert res["ok"] is True
+    assert res["scheduler"]["alive"] is True
+    assert res["scheduler"]["pid"] == 42424
+    assert "初始化" in res["msg"]
+
+
+def test_scheduler_start_fails_fast_when_child_exits_early(monkeypatch, tmp_path):
+    """If the spawned child crashes before writing runner.pid, fail immediately without waiting 20s."""
+    import dashboard
+
+    monkeypatch.setattr(dashboard, "RUNS", tmp_path / "runs")
+    monkeypatch.setattr(dashboard, "APP_ROOT", tmp_path)
+    monkeypatch.setattr(dashboard, "scheduler_info", lambda: {"alive": False, "pid": None, "uptime": ""})
+    monkeypatch.setattr(dashboard, "audit", lambda *_a, **_kw: None)
+    monkeypatch.setattr(rp, "build_scheduler_argv", lambda *_a, **_kw: ["fake-runner"])
+    monkeypatch.setattr(
+        rp,
+        "spawn_detached_scheduler",
+        lambda *_a, **_kw: rp.SpawnedProcess(pid=42425, argv=("fake-runner",), log_path=tmp_path / "runs" / "runner_console.log"),
+    )
+    monkeypatch.setattr(dashboard, "_spawned_child_alive", lambda _pid: False)
+    sleeps = []
+    monkeypatch.setattr(dashboard.time, "sleep", lambda s: sleeps.append(s))
+
+    res = dashboard.scheduler_start()
+    assert res["ok"] is False
+    assert len(sleeps) == 1
+    assert "很快退出" in res["msg"]
