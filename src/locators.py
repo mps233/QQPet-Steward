@@ -94,10 +94,17 @@ LOCATORS: dict[str, dict] = {
     'main_sign': {
         'xpath': ['//*[@content-desc="金币胶囊"]']
     },
-    # 主页面"出门"按钮（点击用）：xpath 优先，OCR 文字 + 参考坐标兜底
+    # 主页面"出门"按钮（点击用）：空闲时 content-desc="出门"，进行中时变成
+    # "打工"/"学习"/"冒险"/"被雇佣"（点击直达进行中面板）；xpath 优先，坐标兜底
     'leave_home': {
         'cache': True,
-        'xpath': ['//*[@content-desc="出门"]'],
+        'xpath': [
+            '//*[@content-desc="出门"]',
+            '//*[@content-desc="打工"]',
+            '//*[@content-desc="学习"]',
+            '//*[@content-desc="冒险"]',
+            '//*[@content-desc="被雇佣"]',
+        ],
         'rel': (359, 1103),
     },
     # 主页面右侧「好友」按钮（点击开好友列表面板）：
@@ -155,6 +162,10 @@ LOCATORS: dict[str, dict] = {
     # 道具槽（prop_slot_1 / prop_slot_2 …）：横向 RecyclerView 里一种道具一个槽，
     # 点居中的那个 = 用它一个。多个槽要一起取，走 items.prop_slots() 直接解析控件树。
     'prop_slot': {'xpath': ['//*[starts-with(@content-desc, "prop_slot_")]']},
+    # 新版出门玩法（outdoor v2）进行中卡片底部直出的道具栏：无需点 + 开面板，
+    # 直接点库存 > 0 的 outdoor_v2_prop_N（库存为 0 的槽绝不能点，会弹钻石购买页）
+    'prop_v2_help': {'xpath': ['//*[@content-desc="道具说明"]']},
+    'prop_v2_slot': {'xpath': ['//*[starts-with(@content-desc, "outdoor_v2_prop_")]']},
 
     # 左上返回箭头（位置固定，cache 命中一次后直接复用坐标）
     'back': {
@@ -202,12 +213,32 @@ LOCATORS: dict[str, dict] = {
         'xpath': ['//*[@content-desc="study"]',
                   '//*[@content-desc="map_blank"]/android.widget.FrameLayout[2]/android.widget.FrameLayout[1]']
                ,'ocr': ['宠物学园']},
+    # 新版宠物学园地图页（点 study 后先到四所学园地图，再点 academy_1..4 进选课面板）
+    'school_map': {'xpath': ['//*[@content-desc="宠物学园"]']},
+    'school_tab_智力': {'xpath': ['//*[@content-desc="智力"]']},
+    'school_tab_力量': {'xpath': ['//*[@content-desc="力量"]']},
+    'school_tab_魅力': {'xpath': ['//*[@content-desc="魅力"]']},
+    # 新版按钮文案：未结课为「去学习」，已结课重修为「进阶学习」；保留「去上课」兼容旧版
     'school_start': {
-        'xpath': ['//*[@content-desc="去上课"]']
-               ,'ocr': ['去上课']},
-    'school_in': {'ocr': ['正在学习']},
-    'school_end': {'xpath': ['//*[@content-desc="分享"]']},
-    # 毕业标志：当前学园毕业后学校面板没有"去上课"，而是"去找同学玩"；
+        'xpath': ['//*[@content-desc="去学习"]',
+                  '//*[@content-desc="进阶学习"]',
+                  '//*[@content-desc="去上课"]']
+               ,'ocr': ['去学习', '进阶学习', '去上课']},
+    'school_in': {
+        'xpath': ['//*[@content-desc="学习中"]'],
+        'ocr': ['正在学习', '学习中', '制作中'],
+    },
+    # 新版结算页「分享」无 content-desc，挂 OCR 兜底（再学一次/本次获得/分享）
+    'school_end': {
+        'xpath': ['//*[@content-desc="分享"]'],
+        'ocr': ['再学一次', '分享', '本次获得'],
+    },
+    # 新版课程最后一节结课时先弹「恭喜结课」纪念卡，需点空白处退出才会露出结算页
+    'course_cert_popup': {
+        'xpath': ['//*[@content-desc="点击空白处退出"]'],
+        'ocr': ['点击空白处退出', '恭喜结课'],
+    },
+    # 毕业标志：旧版当前学园毕业后学校面板没有"去上课"，而是"去找同学玩"；
     # 此时点"关闭"再点两次 back 回主页面，重新进学校选下一阶段课程
     'school_graduated': {'xpath': ['//*[@content-desc="去找同学玩"]']},
     'school_graduate_close': {'xpath': ['//*[@content-desc="关闭"]']},
@@ -221,17 +252,35 @@ LOCATORS: dict[str, dict] = {
         'xpath': ['//*[@content-desc="work"]',
                   '//*[@content-desc="map_blank"]/android.widget.FrameLayout[4]/android.widget.FrameLayout[1]']
                ,'ocr': ['职业小镇']},
-    'work_start': {'xpath': ['//*[@content-desc="去打工"]']},
-    # work_start 被"去照顾一下"弹窗挡住时：点它进护理，一键护理+back 后回工作面板（work.py _recover_work_start）
-    'go_care': {'xpath': ['//*[@content-desc="去照顾一下"]']},
-    'work_in': {'ocr': ['正在打工']},
-    'work_end': {'xpath': ['//*[@content-desc="分享"]']},
+    # 新版职业小镇地图页（点 work 或好友家 hire 后均落在此页，8 栋建筑为 career_1..8）
+    'town_map': {'xpath': ['//*[@content-desc="宠物职业小镇"]']},
+    # 新版按钮文案为「开始打工」，保留「去打工」兼容旧版
+    'work_start': {
+        'xpath': ['//*[@content-desc="开始打工"]', '//*[@content-desc="去打工"]'],
+        'ocr': ['开始打工', '去打工'],
+    },
+    # work_start 被体力/清洁不足挡住时：新版为「照顾一下」，旧版为「去照顾一下」
+    'go_care': {
+        'xpath': ['//*[@content-desc="照顾一下"]', '//*[@content-desc="去照顾一下"]'],
+    },
+    'work_in': {
+        'xpath': ['//*[@content-desc="打工中"]'],
+        'ocr': ['正在打工', '打工中', '工作中'],
+    },
+    # 新版结算页「分享」无 content-desc，挂 OCR 兜底（再次打工/本次获得/分享）
+    'work_end': {
+        'xpath': ['//*[@content-desc="分享"]'],
+        'ocr': ['再次打工', '分享', '本次获得'],
+    },
+    # 新版委托面板：已附带雇佣伙伴时显示「伙伴 <名>」（不再出现「雇佣」入口）；
+    # 「免费刷新委托清单」每天 0 点重置一次，用完变成「购买刷新券」绝不能点
+    'work_partner': {'xpath': ['//*[starts-with(@content-desc, "伙伴 ")]']},
+    'work_free_refresh': {'xpath': ['//*[@content-desc="免费刷新委托清单"]']},
     'work_outworker': {
-        'cache': True,
-        # 真正可点的是文案左侧的"+"按钮：从唯一文案"雇佣有额外加成"向上两级
-        # 到文字容器，再取它前一个 FrameLayout 兄弟即可，不用写死 ckj 下十几层；
-        # 文案缺失时回退用户实测的全链路径。
+        # 新版委托面板右下区域「雇佣+」按钮直接带 content-desc="雇佣"；
+        # 雇佣弹窗未打开时页面唯一，后两条保留兼容旧版
         'xpath': [
+            '//*[@content-desc="雇佣"]',
             '//*[@content-desc="雇佣有额外加成"]'
             '/../../preceding-sibling::android.widget.FrameLayout[1]',
             '//*[@resource-id="com.tencent.mobileqq:id/ckj"]'
@@ -246,6 +295,7 @@ LOCATORS: dict[str, dict] = {
             '/android.widget.FrameLayout[4]',
         ],
     },
+    'employ_close': {'xpath': ['//*[@content-desc="关闭"]']},
     # 雇佣按钮：OCR 文字"雇佣"（面板标题"宠友雇佣加成排行榜"也含"雇佣"但在左侧）。
     # 挑哪个按钮点的逻辑在 work.pick_employ_button（按整屏 OCR 结果选行）；
     # 整屏 OCR 约 0.5s，比深路径 xpath + dump 控件树（4s+）快得多。
@@ -282,18 +332,23 @@ LOCATORS: dict[str, dict] = {
         # 且「出发」在官方包 ai_pet_play_2850 命中、「附近走走/诗和远方」是服务端下发的。
         'xpath': ['//*[@content-desc="出发"]', '//*[@content-desc="开始"]'],
         'ocr': ['出发', '开始']},
-    # 冒险类型卡（2026-09 新增）：canvas 自绘，控件树不可见，只能 OCR 卡名定位；
-    # 选中卡有蓝色边框，选中态判断见 adventure.py 的 _card_selected
-    'adventure_type_near': {'ocr': ['附近走走']},
-    'adventure_type_far': {'ocr': ['诗和远方']},
+    # 冒险类型卡（2026-12 新版已带原生 content-desc，保留 OCR 兜底）；
+    # 选中态边框判断见 adventure.py 的 _card_selected
+    'adventure_type_near': {'xpath': ['//*[@content-desc="附近走走"]'], 'ocr': ['附近走走']},
+    'adventure_type_far': {'xpath': ['//*[@content-desc="诗和远方"]'], 'ocr': ['诗和远方']},
     'adventure_in': {'ocr': ['正在冒险', '冒险中']},
-    'adventure_end': {'xpath': ['//*[@content-desc="分享"]']},
+    'adventure_end': {'xpath': ['//*[@content-desc="分享"]'], 'ocr': ['分享', '继续冒险']},
+    # 冒险进行中页面的「召回」按钮：2026-12 实测 OCR 偶将「召回」漏读成单字「召」，
+    # 优先走原生 content-desc="召回"
+    'adventure_recall': {'xpath': ['//*[@content-desc="召回"]'], 'ocr': ['召回']},
     # 冒险详情框（"天色不对"检测）不再用 xpath 裁剪：游戏更新会改控件层级导致
     # xpath 失效，且实测下半屏整体 OCR 更快——recall_bad_weather 直接 OCR 下半屏
     'adventure_recall_confirm': {
         # 不能加 cache：每次天气不好召回都要真实确认"确认召回"弹窗出现了，
         # 缓存会让 see() 在弹窗没出现时也返回旧坐标去点（点错页面元素、误计数）
-        'xpath': ['//*[@content-desc="确认召回"]']},
+        'xpath': ['//*[@content-desc="确认召回"]'],
+        'ocr': ['确认召回', '确定召回'],
+    },
 
     # ---- 被雇佣 ----
     # 整屏 OCR 关键词检测；不能加"雇佣规则"——它是按钮，
@@ -346,11 +401,21 @@ LOCATORS: dict[str, dict] = {
     # 范围内带雇佣剩余 CD 倒计时（如 28:05），hire_friend.py 裁这块 OCR 判倒计时
     'hire': {'xpath': ['//*[@content-desc="hire"]']},
 
-    # ---- 体力/清洁不足弹窗 ----
-    # 点开始上课/打工/冒险/PK 时，体力/清洁不足会弹整句 content-desc 提示：
-    # 命中后回主页面护理一次再重试当前任务（src/scenario.py handle_low_stat_dialog）
-    'pet_low_energy': {'xpath': ['//*[@content-desc="你的宠物体力不足，请回家补充体力"]']},
-    'pet_low_clean': {'xpath': ['//*[@content-desc="你的宠物清洁值不足，请回家洗澡"]']},
+    # ---- 体力/清洁不足弹窗或面板禁用按钮 ----
+    # 点开始上课/打工/冒险/PK 时，旧版弹整句 content-desc 提示，新版直接把底部按钮变成
+    # 「体力不足」/「清洁不足」；命中后回主页面护理一次再重试当前任务
+    'pet_low_energy': {
+        'xpath': [
+            '//*[@content-desc="你的宠物体力不足，请回家补充体力"]',
+            '//*[@content-desc="体力不足"]',
+        ],
+    },
+    'pet_low_clean': {
+        'xpath': [
+            '//*[@content-desc="你的宠物清洁值不足，请回家洗澡"]',
+            '//*[@content-desc="清洁不足"]',
+        ],
+    },
 
     # ---- 照顾 ----
     # 宠物状态面板区域：care.read_status 只裁这块做 OCR（整屏/半屏太慢）；

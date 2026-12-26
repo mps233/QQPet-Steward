@@ -463,3 +463,58 @@ def parse_employed_remaining(
         return None
     _, secs, x, y, score = best
     return secs, x, y, score
+
+
+_ACTIVITY_COUNTDOWN_LABELS = ('工作中', '制作中', '学习中', '打工中', '冒险中', '剩余')
+
+
+def parse_activity_remaining(
+    results: list[tuple[str, int, int, float]],
+) -> tuple[int, int, int, float] | None:
+    """解析学习/打工/冒险/被雇佣进行中页面的倒计时，返回 (剩余秒数, x, y, score) 或 None。
+
+    兼容两套界面：
+    1. 旧版与被雇佣面板：「剩余 00:44:00」或整屏唯一 HH:MM:SS（走 parse_employed_remaining）；
+    2. 新版出门玩法（outdoor v2）进行中卡片：「工作中 44:59」「制作中 10:00」
+       （支持 MM:SS 与 HH:MM:SS，必须紧邻活动状态标签，避免误把顶部状态栏系统时间
+       如 '10:21' 当成倒计时）。
+    """
+    hit = parse_employed_remaining(results)
+    if hit is not None:
+        return hit
+
+    def norm(t: str) -> str:
+        return t.replace(' ', '')
+
+    # ① 同一个文本块里既有标签又有时间（实测 OCR 常合为 '工作中44:59' / '制作中10:00'）
+    labels: list[tuple[int, int, float]] = []
+    for text, x, y, score in results:
+        if y < 120:
+            continue  # 跳过顶部系统状态栏时钟
+        t = norm(text)
+        if not any(lbl in t for lbl in _ACTIVITY_COUNTDOWN_LABELS):
+            continue
+        secs = parse_countdown_seconds(t)
+        if secs is not None:
+            return secs, x, y, score
+        labels.append((x, y, score))
+
+    if not labels:
+        return None
+
+    # ② 标签与倒计时分在同行相邻两块：取标签右侧最近的时间块
+    best: tuple[int, int, int, int, float] | None = None
+    for lx, ly, _ls in labels:
+        for text, x, y, score in results:
+            if y < 120 or abs(y - ly) > 40 or x < lx - 10:
+                continue
+            secs = parse_countdown_seconds(text)
+            if secs is None:
+                continue
+            dist = x - lx
+            if best is None or dist < best[0]:
+                best = (dist, secs, x, y, score)
+    if best is None:
+        return None
+    _, secs, x, y, score = best
+    return secs, x, y, score

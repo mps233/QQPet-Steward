@@ -44,11 +44,24 @@ export interface WhatsNewEntry {
 export const BASELINE_VERSION = '0.8.13'
 
 export const WHATS_NEW: readonly WhatsNewEntry[] = [
-  // 0.8.14 的 daily_gift 条目已按纪律下线（发过两版了，新装用户不该看到它）
   {
     id: 'items',
     since: '0.8.16',
-    title: '学习/打工时自动用道具：出门页卡片上的 + → 道具面板，每次会话用 1 个',
+    title: '学习/打工时自动用道具：新版进行中卡片底部直出道具槽，每次会话用 1 个',
+    settingsGroup: 'limits',
+    settingsSection: '道具',
+  },
+  {
+    id: 'work_strategy',
+    since: '0.8.18',
+    title: '新版职业小镇委托选卡与刷新策略：支持最高单位金币/工分/单次大单及低品质免费刷新',
+    settingsGroup: 'work',
+    settingsSection: '打工',
+  },
+  {
+    id: 'hourglass',
+    since: '0.8.18',
+    title: '晨光沙漏防溢出自动加速：免费恢复充能、加速不计入每日 8 小时疲劳',
     settingsGroup: 'limits',
     settingsSection: '道具',
   },

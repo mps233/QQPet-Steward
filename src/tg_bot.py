@@ -81,13 +81,15 @@ OPTIONS: dict[str, list[str]] = {
     # （进修学院实测短课 45 分钟 / 长课 135 分钟）。旧值 10/30 分钟仍能写，
     # 但会被 course_kind() 归成长课（除 10分钟），提示里不再给这两个假选项。
     'school_duration': ['短课', '长课'],
-    'work_duration': ['10分钟', '45分钟', '2小时'],
+    'work_duration': ['最高单位金币', '最高工分效率', '最高单次金币',
+                      '10分钟', '45分钟', '2小时', '4小时'],
+    'work_refresh_mode': ['仅无目标时长', '低品质免费刷新', '免费+刷新券刷橙红', '关闭'],
     'care_method': ['ocr检测', '一键护理'],
     'friend_care_method': ['ocr检测', '一键护理'],
     'adventure_type': ['附近走走', '诗和远方'],
     'hire_wait_action': ['不做任何事情', '去冒险', '继续打工'],
-    'employed_action': ['等到25/75（小于45min）', '等到25/75', '立刻召回',
-                        '让利雇主（不召回）'],
+    'employed_action': ['立刻召回', '让利雇主（不召回）',
+                        '等到25/75（小于45min）', '等到25/75'],
 }
 
 #: 字段的中文名（给 /help、/get、以及模型的 system prompt 用）。
@@ -99,12 +101,13 @@ LABELS: dict[str, str] = {
     'school_times': '每天学习次数',
     'work_enabled': '启用打工',
     'work_location': '打工地点',
-    'work_duration': '打工时长',
+    'work_duration': '打工选卡策略',
+    'work_refresh_mode': '委托刷新策略',
     'hire_name': '优先雇佣',
     'hire_wait': '等TA空闲',
     'hire_wait_action': '等他空闲时',
     'hire_daily_hours': '每人每天被雇上限',
-    'claim_ad_bonus': '结算领补贴',
+    'claim_ad_bonus': '结算看广告领奖励',
     'care_enabled': '启用护理',
     'care_energy': '体力阈值',
     'care_clean': '清洁阈值',
@@ -140,6 +143,8 @@ LABELS: dict[str, str] = {
     'items_enabled': '学习/打工用道具',
     'items_study_per_day': '每天学习用几个道具',
     'items_work_per_day': '每天打工用几个道具',
+    'items_hourglass_enabled': '晨光沙漏自动加速',
+    'items_hourglass_threshold': '沙漏保留下限',
     'career_watch': '隐藏职业解锁监控',
     'career_stop_study': '解锁后自动停学',
     'career_interval': '职业兜底检查间隔',

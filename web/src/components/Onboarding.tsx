@@ -25,7 +25,7 @@ const DEFAULTS: Record<string, unknown> = {
   school_attribute: '力量',
   school_duration: '短课',
   work_location: '风铃旅社',
-  work_duration: '45分钟',
+  work_duration: '最高单位金币',
   care_method: '一键护理',
   study_quota_hours: 8,
   work_quota_hours: 8,
@@ -438,9 +438,9 @@ export function Onboarding({
                   disabled={!!busy} onChange={(e) => patch('work_location', e.target.value)}>
                   {workLocations.map((value) => <option key={value}>{value}</option>)}
                 </select></label>
-                <label className="ob-field"><span>打工时长</span><select value={String(draft.work_duration)}
+                <label className="ob-field"><span>打工选卡</span><select value={String(draft.work_duration)}
                   disabled={!!busy} onChange={(e) => patch('work_duration', e.target.value)}>
-                  {['10分钟', '45分钟', '2小时'].map((value) => <option key={value}>{value}</option>)}
+                  {['最高单位金币', '最高工分效率', '最高单次金币', '10分钟', '45分钟', '2小时', '4小时'].map((value) => <option key={value}>{value}</option>)}
                 </select></label>
               </div>
             </div>

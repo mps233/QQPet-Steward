@@ -36,10 +36,18 @@ try {
 
   // ---- 注册表与默认状态 ----
   const itemsEntry = WHATS_NEW.find((e) => e.id === 'items')
+  const workStrategyEntry = WHATS_NEW.find((e) => e.id === 'work_strategy')
+  const hourglassEntry = WHATS_NEW.find((e) => e.id === 'hourglass')
   assert.ok(itemsEntry, '学习/打工用道具必须在注册表里')
   assert.equal(itemsEntry.since, '0.8.16')
   assert.equal(itemsEntry.settingsGroup, 'limits')
   assert.equal(itemsEntry.settingsSection, '道具', '必须与 settings-schema.ts 的分节标题逐字一致')
+  assert.ok(workStrategyEntry && workStrategyEntry.since === '0.8.18')
+  assert.equal(workStrategyEntry.settingsGroup, 'work')
+  assert.equal(workStrategyEntry.settingsSection, '打工')
+  assert.ok(hourglassEntry && hourglassEntry.since === '0.8.18')
+  assert.equal(hourglassEntry.settingsGroup, 'limits')
+  assert.equal(hourglassEntry.settingsSection, '道具')
   assert.equal(BASELINE_VERSION, '0.8.13', '基线 = 有 NEW 标记之前的最后一版')
   // 0.8.14 的 daily_gift 已按纪律下线（发过两版），注册表里不该再有它
   assert.equal(WHATS_NEW.find((e) => e.id === 'daily_gift'), undefined,
@@ -48,8 +56,13 @@ try {
   const fresh = defaultState()
   assert.deepEqual(fresh, { lastSeen: '0.8.13', dismissed: [] })
 
-  // 当前版本 = 0.8.16（这条功能首次出现的版本）→ 亮
+  // 当前版本 = 0.8.16 → 只亮 0.8.16 的条目，不提前亮 0.8.18 的
   assert.deepEqual(visibleEntries(fresh, '0.8.16').map((e) => e.id), ['items'])
+  // 当前版本 = 0.8.18 → 0.8.16 + 0.8.18 全部亮
+  assert.deepEqual(
+    visibleEntries(fresh, '0.8.18').map((e) => e.id),
+    ['items', 'work_strategy', 'hourglass'],
+  )
   // 还在老版本（0.8.15 / 0.8.13）、或拿不到版本号 → 不亮
   assert.deepEqual(visibleEntries(fresh, '0.8.15'), [])
   assert.deepEqual(visibleEntries(fresh, '0.8.13'), [])

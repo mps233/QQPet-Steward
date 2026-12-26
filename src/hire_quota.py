@@ -21,13 +21,17 @@ from .jsonio import write_json
 
 HIRE_QUOTA_FILE = PROJECT_ROOT / 'runs' / 'hire_quota.json'
 
-# 打工时长文案 → 分钟（与 scenarios/work.py 的 DURATION_BOXES 键一一对应）
-DURATION_MINUTES = {'10分钟': 10, '45分钟': 45, '2小时': 120}
+# 打工时长文案 → 分钟（与 scenarios/work.py 的 DURATION_BOXES 键一一对应；也支持任意 N分钟/N小时）
+DURATION_MINUTES = {'10分钟': 10, '45分钟': 45, '2小时': 120, '4小时': 240}
 
 
 def duration_minutes(duration: str) -> int:
-    """'45分钟' → 45；未知时长按 45 分钟算（与默认配置一致）。"""
-    return DURATION_MINUTES.get(duration, 45)
+    """'45分钟' → 45，'240分钟'/'4小时' → 240；未知时长按 45 分钟算（与默认配置一致）。"""
+    if duration in DURATION_MINUTES:
+        return DURATION_MINUTES[duration]
+    from .progress import course_seconds
+    secs = course_seconds(duration)
+    return max(1, secs // 60) if secs else 45
 
 
 def load_hire_quota() -> tuple[str, dict[str, int]]:

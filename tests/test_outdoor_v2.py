@@ -1,0 +1,334 @@
+"""新版宠物学园 & 职业小镇（outdoor v2）离线单元测试。
+
+全部输入取自 2026-12 一加 9 Pro 真机实测截图与控件树，不连设备、不加载 OCR 模型。
+"""
+from __future__ import annotations
+
+import xml.etree.ElementTree as ET
+import numpy as np
+import pytest
+
+from scenarios import school, work
+from src import items
+from src.hire_quota import duration_minutes
+from src.ocr import parse_activity_remaining
+from src.progress import course_seconds
+from src.scenario import DeviceScenario, parse_session_reward
+from src.settings import validate_field
+
+
+class _FakeSource:
+    def __init__(self, xml: str):
+        self.root = ET.fromstring(xml)
+
+
+class TestActivityCountdown:
+    """新版进行中卡片倒计时：'工作中44:59' / '制作中 10:00'，且不能误把系统时钟当倒计时。"""
+
+    def test_v2_work_countdown_merged_token(self):
+        rows = [
+            ('10:21', 219, 62, 1.0),          # 顶部状态栏系统时间，必须跳过
+            ('云朵梦舍', 537, 276, 1.0),
+            ('工作中44:59', 810, 1131, 0.97),
+        ]
+        hit = parse_activity_remaining(rows)
+        assert hit is not None
+        assert hit[0] == 44 * 60 + 59
+
+    def test_v2_school_countdown_split_tokens(self):
+        rows = [
+            ('10:06', 219, 62, 1.0),
+            ('制作中', 740, 1131, 0.98),
+            ('09:39', 860, 1131, 0.99),
+        ]
+        hit = parse_activity_remaining(rows)
+        assert hit is not None
+        assert hit[0] == 9 * 60 + 39
+
+    def test_status_bar_clock_alone_is_ignored(self):
+        rows = [('10:21', 219, 62, 1.0), ('宠物职业小镇', 540, 160, 1.0)]
+        assert parse_activity_remaining(rows) is None
+
+    def test_legacy_hms_still_works(self):
+        rows = [('10:21', 219, 62, 1.0), ('剩余 00:44:00', 540, 1200, 0.99)]
+        hit = parse_activity_remaining(rows)
+        assert hit is not None
+        assert hit[0] == 44 * 60
+
+
+class TestV2SettlementParse:
+    """新版学习/打工结算页（恭喜完成 / 本次获得 / 再学一次 / 再次打工）。"""
+
+    def test_v2_school_settlement(self):
+        texts = [
+            '10:07', '恭喜亮成', '2026/12/26 10:06', '基础跨栏', 'A+',
+            '本次获得', '结课图鉴', '学分+10', '力量+6', '分享', '再学一次',
+        ]
+        r = parse_session_reward('school', texts)
+        assert r['course'] == '基础跨栏'
+        assert r['grade'] == 'A+'
+        assert r['credits'] == 10
+        assert r['attrs'] == {'力量': 6}
+        assert r['coins'] is None
+        assert r['workpoints'] is None
+
+    def test_v2_work_settlement(self):
+        texts = [
+            '10:14', '恭喜完成', '2026 / 12 / 26 10:13', '整理义卖摊', '非常好',
+            '本次获得', '工分 +41', '金币 +341', '分享', '再次打工',
+        ]
+        r = parse_session_reward('work', texts)
+        assert r['job'] == '整理义卖摊'
+        assert r['workpoints'] == 41
+        assert r['coins'] == 341
+        assert r['credits'] is None
+
+
+class TestV2SchoolHelpers:
+    """新版宠物学园阶段识别 & 网格卡片解析。"""
+
+    def test_detect_stage_university_scholar(self):
+        rows = [
+            ('进修学院', 540, 260, 0.99),
+            ('大学者 III', 540, 360, 0.98),
+            ('学分 661/6120', 540, 500, 0.99),
+        ]
+        assert school.SchoolScenario._detect_stage(rows) == '进修学院'
+
+    def test_v2_course_cards_extraction(self):
+        # 必须覆盖真实 uiautomator2 PageSource.parse 产物：tag 为类名、class 属性缺失
+        xml = """
+        <hierarchy>
+          <androidx.recyclerview.widget.RecyclerView bounds="[33,701][1048,1864]">
+            <android.widget.FrameLayout bounds="[33,701][1048,1719]">
+              <android.widget.FrameLayout bounds="[399,747][687,1194]" />
+              <android.widget.FrameLayout bounds="[79,747][367,1194]" />
+              <android.widget.FrameLayout bounds="[720,747][1008,1194]" />
+              <android.widget.FrameLayout bounds="[79,1226][367,1673]" />
+            </android.widget.FrameLayout>
+          </androidx.recyclerview.widget.RecyclerView>
+          <androidx.recyclerview.widget.RecyclerView bounds="[180,2120][712,2304]">
+            <android.widget.FrameLayout bounds="[180,2120][485,2304]">
+              <android.widget.Button bounds="[180,2150][304,2274]" />
+            </android.widget.FrameLayout>
+          </androidx.recyclerview.widget.RecyclerView>
+        </hierarchy>
+        """
+        cards = school.SchoolScenario._v2_course_cards(_FakeSource(xml))
+        assert cards == [
+            (79, 747, 367, 1194),
+            (399, 747, 687, 1194),
+            (720, 747, 1008, 1194),
+            (79, 1226, 367, 1673),
+        ]
+
+
+class TestV2WorkCommission:
+    """新版职业小屋 2×2 随机委托选卡与地点确认。"""
+
+    def test_choose_exact_duration_highest_quality_coins(self):
+        cards = [
+            {'idx': 0, 'name': '敲稳旧木凳', 'mins': 10, 'coins': 50},
+            {'idx': 1, 'name': '缝补帆布包', 'mins': 10, 'coins': 53},
+            {'idx': 2, 'name': '整理义卖摊', 'mins': 45, 'coins': 284},
+            {'idx': 3, 'name': '打理小花圃', 'mins': 45, 'coins': 254},
+        ]
+        best = work.choose_best_commission(cards, target_mins=45)
+        assert best is not None and best['name'] == '整理义卖摊'
+
+    def test_choose_fallback_closest_duration_and_highest_rate(self):
+        # 实测云朵梦舍场景：只刷出 1 张 45 分钟 + 3 张 240 分钟
+        cards = [
+            {'idx': 0, 'name': '梦境课助教', 'mins': 45, 'coins': 414},
+            {'idx': 1, 'name': '探索海市蜃楼', 'mins': 240, 'coins': 1750},
+            {'idx': 2, 'name': '举办梦境派对', 'mins': 240, 'coins': 1810},
+            {'idx': 3, 'name': '构建重逢美梦', 'mins': 240, 'coins': 2110},
+        ]
+        # 目标 10 分钟但没刷出 → 挑最近的 45 分钟
+        best_10 = work.choose_best_commission(cards, target_mins=10)
+        assert best_10 is not None and best_10['name'] == '梦境课助教'
+        # 目标 4 小时(240 分钟) → 3 张 240 分钟里挑橙色最高金币 2110
+        best_240 = work.choose_best_commission(cards, target_mins=240)
+        assert best_240 is not None and best_240['name'] == '构建重逢美梦'
+
+    def test_v2_work_panel_location_detected(self, monkeypatch):
+        scen = work.WorkScenario.__new__(work.WorkScenario)
+        scen.location = '云朵梦舍'
+        screen = np.zeros((2412, 1080, 3), dtype=np.uint8)
+        rows = [
+            ('云朵梦舍', 537, 276, 1.0),
+            ('织梦师', 538, 394, 1.0),
+            ('工作委托', 150, 770, 0.99),
+            ('开始打工', 878, 2211, 1.0),
+        ]
+        monkeypatch.setattr(work, 'ocr_fullscreen', lambda _s: rows)
+        assert scen.panel_location(screen) == '云朵梦舍'
+        assert scen.is_correct_place_panel(screen) is True
+
+    def test_v2_job_cards_extraction(self):
+        xml = """
+        <hierarchy>
+          <node content-desc="返回" bounds="[54,101][167,214]" />
+          <node content-desc="委托小手册" bounds="[228,726][328,826]" />
+          <node content-desc="免费刷新委托清单" bounds="[921,726][1003,826]" />
+          <node content-desc="梦境课助教" bounds="[79,838][527,1271]" />
+          <node content-desc="探索海市蜃楼" bounds="[560,838][1008,1271]" />
+          <node content-desc="举办梦境派对" bounds="[79,1304][527,1737]" />
+          <node content-desc="构建重逢美梦" bounds="[560,1304][1008,1737]" />
+          <node content-desc="雇佣" bounds="[680,1942][826,2088]" />
+          <node content-desc="开始打工" bounds="[745,2153][1015,2272]" />
+        </hierarchy>
+        """
+        cards = work.WorkScenario._v2_job_cards(_FakeSource(xml))
+        assert [c['name'] for c in cards] == [
+            '梦境课助教', '探索海市蜃楼', '举办梦境派对', '构建重逢美梦',
+        ]
+
+
+class TestV2PropsAndSettings:
+    """新版进行中直出道具栏解析、0 库存防护与 4小时/240分钟 配置支持。"""
+
+    def test_v2_prop_slots_ignores_tutorial_dummy(self):
+        xml = """
+        <hierarchy>
+          <node content-desc="outdoor_v2_prop_999888777000111" bounds="[259,1907][426,2118]" />
+          <node content-desc="outdoor_v2_prop_2" bounds="[437,1907][604,2118]" />
+          <node content-desc="outdoor_v2_prop_1" bounds="[259,1907][426,2118]" />
+        </hierarchy>
+        """
+        slots = items.v2_prop_slots(_FakeSource(xml))
+        assert [s['desc'] for s in slots] == ['outdoor_v2_prop_1', 'outdoor_v2_prop_2']
+
+    def test_parse_v2_slot_stock_skips_bonus_text(self):
+        assert items.parse_v2_slot_stock(['+500金币', '65']) == 65
+        assert items.parse_v2_slot_stock(['0', '+500金币']) == 0
+        assert items.parse_v2_slot_stock(['+500金币']) is None
+
+    def test_four_hour_work_duration_supported_everywhere(self):
+        ok, val = validate_field('work.duration', '4小时')
+        assert ok is True and val == '4小时'
+        assert duration_minutes('4小时') == 240
+        assert duration_minutes('240分钟') == 240
+        assert course_seconds('240分钟') == 240 * 60
+        assert course_seconds('4小时') == 4 * 3600
+
+    def test_hire_name_ellipsis_matches_employ_panel(self):
+        """配置里好友轮播截断名 '柠檬..' 必须能匹配雇佣面板里不带省略号的 '主人: 柠檬'。"""
+        items_ocr = [
+            ('张二狗', 380, 1400, 0.99),
+            ('主人: 柠檬', 420, 1450, 0.99),
+            ('金币+39%', 560, 1490, 0.99),
+            ('雇佣', 912, 1430, 0.99),
+        ]
+        picked = work.pick_employ_button(items_ocr, 1080, '柠檬..')
+        assert picked is not None
+        assert picked[3] == 'name' and picked[0] == 912
+
+    def test_hire_target_reopens_panel_before_fallback(self, monkeypatch):
+        """下拉查找目标好友未果/对方很累后，回落收益最高前必须重开面板回到顶部（不靠下拉手势免得拖关抽屉）。"""
+        scen = work.WorkScenario.__new__(work.WorkScenario)
+        scen.hire_name = '柠檬..'
+        scen.hire_wait_action = '去冒险'
+        scen._hired_name = ''
+        events: list[str] = []
+        clicks: list[tuple[int, int]] = []
+
+        scen._close_employ_panel = lambda: events.append('close')
+        scen._open_employ_panel = lambda: events.append('open')
+        scen.click = lambda x, y: clicks.append((x, y))
+        scen.screen = lambda: np.zeros((2412, 1080, 3), dtype=np.uint8)
+
+        def fake_find(_name):
+            scen._employ_scrolls = 3
+            return {'status': '对方今天很累了', 'text': '张二狗', 'x': 200, 'y': 1400}, 'tired'
+
+        scen._find_employ_row = fake_find
+        monkeypatch.setattr(work, 'ocr_fullscreen', lambda _s: [
+            ('揪揪', 360, 1400, 0.99),
+            ('金币+46%', 560, 1460, 0.99),
+            ('雇佣', 912, 1430, 0.99),
+            ('雇佣+', 753, 2060, 0.99),  # 底层按钮绝不能误点
+        ])
+        monkeypatch.setattr(work.time, 'sleep', lambda _s: None)
+        scen._hire_target_or_wait()
+        assert events == ['close', 'open']
+        assert clicks == [(912, 1430)]
+
+    def test_smart_commission_strategies(self):
+        cards = [
+            {'idx': 0, 'name': '蓝短单', 'mins': 45, 'coins': 225, 'points': 41, 'quality': '蓝'},
+            {'idx': 1, 'name': '紫大单', 'mins': 240, 'coins': 1810, 'points': 156, 'quality': '紫'},
+            {'idx': 2, 'name': '橙大单', 'mins': 240, 'coins': 2110, 'points': 156, 'quality': '橙'},
+            {'idx': 3, 'name': '蓝快单', 'mins': 10, 'coins': 53, 'points': 10, 'quality': '蓝'},
+        ]
+        # 最高单位金币：橙 240分 (8.79/分) 胜过 蓝 45分 (5.00/分) 与 蓝 10分 (5.30/分)
+        assert work.choose_best_commission(cards, '最高单位金币')['name'] == '橙大单'
+        # 最高工分效率：蓝 10分 (1.00工分/分) 胜过 45分 (0.91) 与 240分 (0.65)
+        assert work.choose_best_commission(cards, '最高工分效率')['name'] == '蓝快单'
+        # 最高单次金币：橙 240分 (2110金)
+        assert work.choose_best_commission(cards, '最高单次金币')['name'] == '橙大单'
+
+    def test_should_refresh_commissions(self):
+        low_cards = [
+            {'idx': 0, 'name': 'A', 'mins': 45, 'coins': 254, 'quality': '紫'},
+            {'idx': 1, 'name': 'B', 'mins': 10, 'coins': 50, 'quality': '蓝'},
+        ]
+        high_cards = [
+            {'idx': 0, 'name': 'A', 'mins': 45, 'coins': 414, 'quality': '橙'},
+            {'idx': 1, 'name': 'B', 'mins': 240, 'coins': 1750, 'quality': '紫'},
+        ]
+        # 仅无目标时长：已有 45分不刷，无 2小时才刷；智能策略不刷
+        assert work.should_refresh_commissions(low_cards, '45分钟', '仅无目标时长')[0] is False
+        assert work.should_refresh_commissions(low_cards, '2小时', '仅无目标时长')[0] is True
+        assert work.should_refresh_commissions(low_cards, '最高单位金币', '仅无目标时长')[0] is False
+        # 低品质免费刷新：全蓝/紫要刷；有橙卡不刷
+        assert work.should_refresh_commissions(low_cards, '最高单位金币', '低品质免费刷新')[0] is True
+        assert work.should_refresh_commissions(high_cards, '最高单位金币', '低品质免费刷新')[0] is False
+        # 关闭：从不刷新
+        assert work.should_refresh_commissions(low_cards, '2小时', '关闭')[0] is False
+
+    def test_classify_card_quality_hsv(self):
+        import cv2
+        card = {'x1': 0, 'y1': 0, 'x2': 400, 'y2': 400}
+        for q, hue in [('红', 2), ('橙', 20), ('蓝', 105), ('紫', 142)]:
+            hsv = np.zeros((400, 400, 3), dtype=np.uint8)
+            hsv[:, :, 0] = hue
+            hsv[:, :, 1] = 200
+            hsv[:, :, 2] = 220
+            bgr = cv2.cvtColor(hsv, cv2.COLOR_HSV2BGR)
+            assert work.classify_card_quality(bgr, card) == q
+
+
+class TestHourglassAndSettings:
+    def test_compute_hourglass_taps(self):
+        assert items.compute_hourglass_taps(100, 80, 45 * 60) == 20
+        assert items.compute_hourglass_taps(85, 80, 45 * 60) == 5
+        assert items.compute_hourglass_taps(75, 80, 45 * 60) == 0
+        # 10分钟课至少保留 1 分钟，不把整节课点穿到结算页
+        assert items.compute_hourglass_taps(100, 0, 10 * 60) == 9
+        assert items.compute_hourglass_taps(None, 80, 45 * 60) == 0
+
+    def test_v2_hourglass_slot_found(self):
+        xml = """
+        <hierarchy>
+          <android.widget.FrameLayout content-desc="outdoor_v2_prop_999888777000111" bounds="[257,1961][432,2136]" />
+          <android.widget.FrameLayout content-desc="outdoor_v2_prop_2" bounds="[432,1961][607,2136]" />
+        </hierarchy>
+        """
+        src = _FakeSource(xml)
+        hg = items.v2_hourglass_slot(src)
+        assert hg is not None and hg['desc'] == items.V2_HOURGLASS_DESC
+        assert [s['desc'] for s in items.v2_prop_slots(src)] == ['outdoor_v2_prop_2']
+
+    def test_new_settings_validation(self):
+        from src.settings import validate_field
+        for v in ('最高单位金币', '最高工分效率', '最高单次金币', '10分钟', '45分钟', '2小时', '4小时'):
+            assert validate_field('work.duration', v) == (True, v)
+        assert validate_field('work.duration', '不存在')[0] is False
+        for v in ('仅无目标时长', '低品质免费刷新', '免费+刷新券刷橙红', '关闭'):
+            assert validate_field('work.refresh_mode', v) == (True, v)
+        assert validate_field('items.hourglass_enabled', True) == (True, True)
+        assert validate_field('items.hourglass_threshold', 80) == (True, 80)
+        assert validate_field('items.hourglass_threshold', 101)[0] is False
+        assert validate_field('employed.action', '立刻召回') == (True, '立刻召回')
+        assert validate_field('employed.action', '等到25/75（小于45min）') == (True, '等到25/75（小于45min）')

@@ -41,6 +41,11 @@ _PROGRESS_RE = re.compile(r'已[喝饮吃用]\s*(\d+)\s*/\s*(\d+)')
 _PROGRESS_FALLBACK_RE = re.compile(r'(\d+)\s*/\s*(\d+)\s*[杯瓶罐次]')
 
 SLOT_RE = re.compile(r'prop_slot_(\d+)')
+# 新版出门玩法（outdoor v2）进行中卡片底部的直出道具槽：outdoor_v2_prop_1 / 2 ...
+# 晨光沙漏固定为 outdoor_v2_prop_999888777000111（自动恢复充能、加速不计入 8 小时疲劳），
+# 单独由 v2_hourglass_slot() 识别，不混进常规消耗道具列表。
+V2_SLOT_RE = re.compile(r'outdoor_v2_prop_(\d{1,6})')
+V2_HOURGLASS_DESC = 'outdoor_v2_prop_999888777000111'
 
 
 # ---------------------------------------------------------------- 每日账本
@@ -146,3 +151,86 @@ def pick_slot(source, screen_w: int) -> dict | None:
     visible = [s for s in slots if s['x1'] >= 0 and s['x2'] <= screen_w]
     pool = visible or slots
     return min(pool, key=lambda s: abs(s['cx'] - center))
+
+
+def v2_prop_slots(source) -> list[dict]:
+    """新版出门玩法进行中卡片底部的直出道具槽（outdoor_v2_prop_N），按 index 排序。"""
+    if source is None:
+        return []
+    root = getattr(source, 'root', None)
+    if root is None:
+        return []
+    slots: list[dict] = []
+    for node in root.iter():
+        desc = node.get('content-desc') or ''
+        m = V2_SLOT_RE.fullmatch(desc)
+        if not m:
+            continue
+        b = re.match(r'\[(\d+),(\d+)\]\[(\d+),(\d+)\]', node.get('bounds') or '')
+        if not b:
+            continue
+        x1, y1, x2, y2 = (int(b.group(i)) for i in (1, 2, 3, 4))
+        slots.append({'desc': desc, 'index': int(m.group(1)),
+                      'cx': (x1 + x2) // 2, 'cy': (y1 + y2) // 2,
+                      'x1': x1, 'y1': y1, 'x2': x2, 'y2': y2})
+    return sorted(slots, key=lambda s: s['index'])
+
+
+def v2_hourglass_slot(source) -> dict | None:
+    """新版进行中卡片底部的「晨光沙漏」槽（outdoor_v2_prop_999888777000111）。"""
+    if source is None:
+        return None
+    root = getattr(source, 'root', None)
+    if root is None:
+        return None
+    for node in root.iter():
+        if (node.get('content-desc') or '') != V2_HOURGLASS_DESC:
+            continue
+        b = re.match(r'\[(\d+),(\d+)\]\[(\d+),(\d+)\]', node.get('bounds') or '')
+        if not b:
+            continue
+        x1, y1, x2, y2 = (int(b.group(i)) for i in (1, 2, 3, 4))
+        return {
+            'desc': V2_HOURGLASS_DESC,
+            'cx': (x1 + x2) // 2,
+            'cy': (y1 + y2) // 2,
+            'x1': x1, 'y1': y1, 'x2': x2, 'y2': y2,
+        }
+    return None
+
+
+def compute_hourglass_taps(
+    stock: int | None, threshold: int, rem_secs: int | None, *, max_per_session: int = 20
+) -> int:
+    """计算本次会话应点击几次「晨光沙漏」（纯函数，便于单测）。
+
+    - stock <= threshold：不消耗；
+    - rem_secs 已知时至少保留 1 分钟（避免连点过程中突然跳结算页打断 pending 登记）；
+    - 单次最多点击 max_per_session 次（控制耗时在 10 秒内）。
+    """
+    if stock is None or stock <= 0:
+        return 0
+    keep = max(0, min(100, int(threshold)))
+    surplus = stock - keep
+    if surplus <= 0:
+        return 0
+    taps = min(surplus, max_per_session)
+    if rem_secs is not None:
+        safe_max = max(0, (int(rem_secs) // 60) - 1)
+        taps = min(taps, safe_max)
+    return max(0, taps)
+
+
+def parse_v2_slot_stock(texts) -> int | None:
+    """从单个 outdoor_v2_prop_N 槽图标区的 OCR 文案里提取库存数字（如 '65' / '0'）。
+
+    跳过带 '+' 或 '金币'/'学分'/'属性'/'分钟' 的效果说明文案（如 '+500金币'），
+    只认纯数字库存角标。读不到返回 None。
+    """
+    for raw in texts:
+        t = re.sub(r'\s+', '', str(raw or ''))
+        if not t or '+' in t or '＋' in t or '-' in t:
+            continue
+        if re.fullmatch(r'\d{1,5}', t):
+            return int(t)
+    return None

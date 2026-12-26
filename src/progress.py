@@ -190,11 +190,13 @@ SCHOOL_DURATION_SECONDS = {
     '高级学园': 30 * 60,
     '进修学院': 45 * 60,
 }
-# 打工时长配置 -> 单次打工时长（秒）
+# 打工时长配置 -> 单次打工时长（秒）；新版委托新增 4小时(240分钟)，
+# 实际结算用 course_seconds() 兜底，支持任意 "N分钟"/"N小时"
 WORK_DURATION_SECONDS = {
     '10分钟': 10 * 60,
     '45分钟': 45 * 60,
     '2小时': 2 * 3600,
+    '4小时': 4 * 3600,
 }
 
 
@@ -253,9 +255,9 @@ def record_study_finish() -> int | None:
 
 
 def record_work_finish() -> int | None:
-    """一次打工结算：按持久化的打工时长累计打工时长（秒）。"""
+    """一次打工结算：按持久化的打工时长累计打工时长（秒），支持任意 "N分钟"/"N小时"。"""
     duration = get_current_work_duration()
-    secs = WORK_DURATION_SECONDS.get(duration or '')
+    secs = WORK_DURATION_SECONDS.get(duration or '') or course_seconds(duration)
     if not secs:
         return None
     total = _add_seconds(WORK_PROGRESS_FILE, 'work_secs', secs)

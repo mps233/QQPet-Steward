@@ -1,11 +1,11 @@
-"""职业进度自动识别：出门 → 职业小镇，OCR 读取 力量/智力/魅力 → 写入 runs/career_plan.json。
+"""职业进度自动识别：主页面 → 宠物资料 → 职业树，OCR 读取 力量/智力/魅力 → 写入 runs/career_plan.json。
 
 用法: .venv/bin/python tools/career_sync.py
 最后一行输出 JSON（供 dashboard「自动识别」按钮解析）：
   {"ok": true, "力": 1, "智": 3, "魅": 3}  或  {"ok": false, "reason": "..."}
 
-机制：职业小镇面板顶部固定显示三项属性（实测 OCR 输出 '力量1' '智力3' '魅力3'）。
-轻量导航不调用 goto_town（工作期间会阻塞等结束），用出门→小镇入口的直接点击。
+机制：新版职业小镇已移除顶部三维条，改为复用 career_watch 捷径（宠物资料 → 职业 → 职业树）
+读取职业树顶部三维（同时支持打工/学习进行中状态，不与出门活动冲突）。
 """
 import json
 import sys
@@ -15,31 +15,22 @@ from pathlib import Path
 BASE = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(BASE))
 
-from src.attr_parse import parse_attr  # noqa: E402
+from src.career_watch import _open_career_tree_legacy, _open_career_tree_shortcut, read_attrs  # noqa: E402
 from src.ocr import ocr_fullscreen  # noqa: E402
 from src.config import APP_ROOT  # noqa: E402
 from scenarios.work import WorkScenario  # noqa: E402
 
 PLAN_FILE = APP_ROOT / 'runs' / 'career_plan.json'
-TOWN_FALLBACK = (850, 1238)   # 出门页小镇入口参考坐标（1080 宽）
-LEAVE_FALLBACK = (538, 2078)  # 主页面出门按钮参考坐标
 
 
-def read_attrs(ws) -> dict | None:
-    """读职业小镇顶部 力量/智力/魅力（数值异步加载，重试若干次）。"""
+def read_tree_attrs(ws, h: int) -> dict | None:
+    """读职业树顶部 力量/智力/魅力（数值异步加载，重试若干次）。"""
     got = {}
-    for attempt in range(1, 7):
-        res = ocr_fullscreen(ws.screen())
-        got = {}
-        for t, used_x, y, s in res:
-            if y > 600:
-                continue
-            parsed = parse_attr(t)
-            if parsed:
-                got[parsed[0]] = parsed[1]
+    for attempt in range(1, 8):
+        got = read_attrs(ocr_fullscreen(ws.screen()), ymax=int(0.29 * h))
         if len(got) == 3:
             return got
-        time.sleep(1.0)
+        time.sleep(0.4 if attempt < 4 else 1.0)
     return got if len(got) == 3 else None
 
 
@@ -48,19 +39,13 @@ def main() -> None:
     try:
         ws = WorkScenario()
         ws.ensure_main_page()
-        hit = ws.see('leave_home') or LEAVE_FALLBACK
-        ws.click(hit[0], hit[1])
-        time.sleep(1.6)
-        town = ws.see('town')
-        if not town:
-            time.sleep(1.0)
-            town = ws.see('town')
-        town = town or TOWN_FALLBACK
-        ws.click(town[0], town[1])
-        time.sleep(1.8)
-        attrs = read_attrs(ws)
+        w, h = ws.dev.window_size()
+        opened = _open_career_tree_shortcut(ws, w, h) or _open_career_tree_legacy(ws, w, h)
+        if not opened:
+            raise RuntimeError('未能进入职业树页面')
+        attrs = read_tree_attrs(ws, h)
         if not attrs:
-            raise RuntimeError('未识别到三项属性（面板未加载或不在小镇页）')
+            raise RuntimeError('未识别到三项属性（职业树顶部数值未加载）')
         try:
             data = json.loads(PLAN_FILE.read_text('utf-8'))
         except Exception:

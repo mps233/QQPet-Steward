@@ -104,3 +104,72 @@ def test_watch_ad_no_ad_page_returns_false(monkeypatch):
     # 等广告出现的时间调小，避免真等 8 秒（假时钟下 1 秒/次）
     assert ab.watch_ad(scen, appear_wait=0.01) is False
     assert scen.clicks == []
+
+
+def test_claim_ad_bonus_study_ad_task_milk(monkeypatch):
+    """新版学习结算页「广告任务 · 高钙奶 +1」：点击卡片正中、看 30 秒广告、关「点击空白处退出」弹层。"""
+    scen = _FakeScen(popup=False)
+    _install(monkeypatch, scen, countdown_frames=[
+        # 1. 结算页 OCR（含「广告任务」角标与正下方「高钙奶+1」）
+        [
+            ('恭喜完成', 537, 291, 1.0),
+            ('本次获得', 537, 1623, 1.0),
+            ('广告任务', 784, 1686, 1.0),
+            ('学分+10', 333, 1884, 1.0),
+            ('力量+5', 538, 1884, 1.0),
+            ('高钙奶+1', 742, 1884, 1.0),
+            ('再学一次', 796, 2211, 1.0),
+        ],
+        # 2. 广告页出现（30 秒倒计时）
+        [('观看29秒后即可获得奖励', 300, 256, 1.0)],
+        # 3. 倒计时中
+        [('观看2秒后即可获得奖励', 291, 256, 1.0)],
+        # 4. 播完横幅
+        [('恭喜已获得奖励', 232, 258, 1.0)],
+        # 5. 点 X 后弹新版奖励弹层（「点击空白处退出」）
+        [('恭喜获得', 542, 892, 1.0), ('高钙奶', 538, 1329, 1.0), ('点击空白处退出', 538, 2282, 1.0)],
+    ])
+    got = ab.claim_ad_bonus(scen, tag='测试学习结算')
+    assert got == 1
+    # 第 1 次点击落在「高钙奶+1」卡片正中 (742, 1785)，位于 [658,1677][831,1850] 内
+    assert scen.clicks[0][:2] == (742, 1785)
+    # 第 2 次点击关闭广告 X
+    assert scen.clicks[1][:2] == (1004, 243)
+    # 第 3 次点击顶部空白安全区关掉「恭喜获得」弹层
+    assert scen.clicks[2][:2] == (int(0.5 * 1080), int(0.13 * 2412))
+
+
+def test_claim_ad_bonus_study_without_ad_task_skips_immediately(monkeypatch):
+    """新版学习结算页未刷出「广告任务」时直接跳过，不点击、不等重试。"""
+    scen = _FakeScen(popup=False)
+    calls = {'n': 0}
+
+    def fake_ocr(_screen):
+        calls['n'] += 1
+        return [
+            ('恭喜完成', 538, 291, 1.0),
+            ('本次获得', 537, 1623, 1.0),
+            ('学分+45', 438, 1884, 1.0),
+            ('魅力+52', 640, 1884, 1.0),
+            ('再学一次', 796, 2211, 1.0),
+        ]
+
+    monkeypatch.setattr(ab, 'time', _FakeTime())
+    monkeypatch.setattr(ab, 'ocr_screen', fake_ocr)
+    assert ab.claim_ad_bonus(scen, tag='无广告任务') == 0
+    assert calls['n'] == 1
+    assert scen.clicks == []
+
+
+def test_claim_ad_bonus_ad_task_claimed_on_retry_check(monkeypatch):
+    """第一次看广告未抓到奖励弹层，重试重看结算页时「广告任务」已变绿勾消失 -> 判成功不重复看。"""
+    scen = _FakeScen(popup=False)
+    monkeypatch.setattr(ab, 'time', _FakeTime())
+    frames = iter([
+        [('本次获得', 537, 1623, 1.0), ('广告任务', 784, 1686, 1.0), ('高钙奶+1', 742, 1884, 1.0)],
+        [('本次获得', 537, 1623, 1.0), ('高钙奶+1', 742, 1884, 1.0), ('再学一次', 796, 2211, 1.0)],
+    ])
+    monkeypatch.setattr(ab, 'ocr_screen', lambda _s: next(frames))
+    monkeypatch.setattr(ab, 'watch_ad', lambda *_a, **_k: False)
+    assert ab.claim_ad_bonus(scen, tag='重试复查') == 1
+    assert len(scen.clicks) == 1

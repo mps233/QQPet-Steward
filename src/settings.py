@@ -75,7 +75,9 @@ DEFAULTS = {
     'items.enabled': False,
     'items.study_per_day': 1,
     'items.work_per_day': 1,
-    # 每次打工（含雇佣好友打工）结束，在结算页上顺手领「看视频 +N」金币补贴
+    'items.hourglass_enabled': False,
+    'items.hourglass_threshold': 80,
+    # 学习/打工结算页顺手看广告领额外奖励（学习「广告任务 · 高钙奶 +1」或旧版打工「看视频 +N」）
     'schedule.claim_ad_bonus': True,
     'friend_care.friend_name': '',
     'friend_care.method': 'ocr检测',
@@ -95,10 +97,11 @@ DEFAULTS = {
     'care.interval_seconds': 60,
     'care.exchange_count': 20,
     'work.duration': '45分钟',
+    'work.refresh_mode': '仅无目标时长',
     'employed.enabled': False,
     'employed.time_range': '19:31-23:59',
     'employed.interval_seconds': 60,
-    'employed.action': '等到25/75（小于45min）',
+    'employed.action': '立刻召回',
     'recover.emulator_restart_cmd': '',
     'notify.win_toast': True,
     'notify.onepush_config': '',
@@ -152,7 +155,18 @@ def validate_field(key: str, value):
         from .progress import course_kind
         return (True, value) if course_kind(value) else (False, default)
     if key == 'work.duration':
-        return (True, value) if value in ('10分钟', '45分钟', '2小时') else (False, default)
+        return (
+            (True, value)
+            if value in ('最高单位金币', '最高工分效率', '最高单次金币',
+                         '10分钟', '45分钟', '2小时', '4小时')
+            else (False, default)
+        )
+    if key == 'work.refresh_mode':
+        return (
+            (True, value)
+            if value in ('仅无目标时长', '低品质免费刷新', '免费+刷新券刷橙红', '关闭')
+            else (False, default)
+        )
     if key == 'adventure.type':
         return (True, value) if value in ('附近走走', '诗和远方') else (False, default)
     if key == 'care.method' or key == 'friend_care.method':
@@ -183,7 +197,7 @@ def validate_field(key: str, value):
         except (TypeError, ValueError):
             return False, default
     if key in ('friend_care.enabled', 'hire_friend.enabled', 'employed.enabled',
-               'schedule.claim_ad_bonus', 'items.enabled',
+               'schedule.claim_ad_bonus', 'items.enabled', 'items.hourglass_enabled',
                'pk.helper_fallback', 'work.hire_wait'):
         return (True, value) if isinstance(value, bool) else (False, default)
     if key == 'work.hire_wait_action':
@@ -229,6 +243,12 @@ def validate_field(key: str, value):
         # 每天用几个：0 = 不用；N = 当天最多 N 个；-1 = 用完（每节课 1 个直到库存空）
         try:
             return (True, value) if int(value) >= -1 else (False, default)
+        except (TypeError, ValueError):
+            return False, default
+    if key == 'items.hourglass_threshold':
+        try:
+            v = int(value)
+            return (True, v) if 0 <= v <= 100 else (False, default)
         except (TypeError, ValueError):
             return False, default
     if key == 'care.exchange_count':

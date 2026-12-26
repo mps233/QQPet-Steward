@@ -981,12 +981,15 @@ class Runner:
         else:
             log(f'课时档位配置无效 {cfg.school.duration!r}，沿用 {self.school.duration}')
         self.work.location = cfg.work.location
-        # work.duration 热加载：work.py 选工作选择框用 self.duration 副本，
+        # work.duration / work.refresh_mode 热加载：work.py 用 self.duration / self.refresh_mode，
         # hire_friend.py 用 cfg.work.duration，两个都要更新；非法值回退旧值
         if cfg.work.duration in DURATION_BOXES:
             self.work.duration = cfg.work.duration
         else:
-            log(f'打工时长配置无效 {cfg.work.duration!r}，沿用 {self.work.duration}')
+            log(f'打工选卡策略配置无效 {cfg.work.duration!r}，沿用 {self.work.duration}')
+        rm = str(getattr(cfg.work, 'refresh_mode', '仅无目标时长') or '仅无目标时长')
+        if rm in ('仅无目标时长', '低品质免费刷新', '免费+刷新券刷橙红', '关闭'):
+            self.work.refresh_mode = rm
         self.hire_friend.cfg.work = cfg.work
         self.work.times_per_day = cfg.work.times_per_day
         self.work.employ_scroll_limit = cfg.work.employ_scroll_limit

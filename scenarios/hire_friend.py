@@ -156,7 +156,11 @@ class FriendHireScenario(FriendCareScenario):
                 if self.dismiss_career_popup():
                     time.sleep(CLICK_INTERVAL)
                     continue
-                if self.see('select_box_1'):
+                cur_src = self.dev.hierarchy()
+                # 新版点 hire 直接落在「宠物职业小镇」地图；旧版落在打工面板（select_box_1）
+                if (self.see('town_map', None, cur_src)
+                        or self.see('work_start', None, cur_src)
+                        or self.see('select_box_1', None, cur_src)):
                     return
                 time.sleep(CLICK_INTERVAL)
             log(f'点击 hire 后未出现打工面板，重试 ({attempt}/{HIRE_PANEL_ATTEMPTS})')
@@ -196,15 +200,16 @@ class FriendHireScenario(FriendCareScenario):
             mark_fatigue('hire_friend')
             log('检测到游戏疲劳提示"学习/打工太久"（已记录，'
                 '是否停止由调度层按合计时长分层判定）')
-        self._select_job()
-        # work_start 没出现时，先处理"去照顾一下"弹窗（护理 + back 回工作面板，同 work.py）
+        work.select_job(open_employ=False)
+        # work_start 没出现时，先处理体力/清洁不足或"去照顾一下"弹窗
         if not work._has_work_start():
+            work.handle_low_stat_dialog()
             work._recover_work_start()
-        # work_start 仍未出现（面板没加载出来/被关闭等）：归位选择框重选一次，
+        # work_start 仍未出现（面板没加载出来/被关闭等）：重选一次，
         # 避免白等后直接重启设备；仍失败才交给上层重启恢复（同 work.py 的兜底）
         if not work._has_work_start():
-            log('未回到工作面板，重新归位选择框再选一次')
-            self._select_job()
+            log('未回到工作面板，重新选一次委托')
+            work.select_job(open_employ=False)
         work._start_work()
         log('已开始雇佣打工，等待结束...')
         if self.defer_wait:

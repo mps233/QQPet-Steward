@@ -59,14 +59,44 @@ const SCHOOL_ATTRS = ['力量', '智力', '魅力', '夏令营']
  *  各学园实际时长不同（初级 10/20、中级 20、高级 30、进修 45/135），
  *  所以选项必须是档位名本身，不能是分钟数。 */
 const SCHOOL_DURATIONS = ['短课', '长课']
-/** 档位 → 界面文案：说明各自对应轮播里的哪几张卡 */
+/** 档位 → 界面文案：新版按属性页签内课程时长区分短课/长课 */
 const SCHOOL_DURATION_LABELS: Record<string, string> = {
-  短课: '短课（卡 1-3）',
-  长课: '长课（卡 4-6）',
+  短课: '短课（较短课时）',
+  长课: '长课（较长课时）',
 }
-const WORK_DURATIONS = ['10分钟', '45分钟', '2小时']
+const WORK_DURATIONS = [
+  '最高单位金币',
+  '最高工分效率',
+  '最高单次金币',
+  '10分钟',
+  '45分钟',
+  '2小时',
+  '4小时',
+]
+const WORK_DURATION_LABELS: Record<string, string> = {
+  最高单位金币: '最高单位金币（推荐，自动挑性价比最高）',
+  最高工分效率: '最高工分效率（冲职业升级）',
+  最高单次金币: '最高单次金币（挑总报酬最高大单）',
+  '10分钟': '固定优先 10 分钟',
+  '45分钟': '固定优先 45 分钟',
+  '2小时': '固定优先 2 小时',
+  '4小时': '固定优先 4 小时',
+}
+const WORK_REFRESH_MODES = ['仅无目标时长', '低品质免费刷新', '免费+刷新券刷橙红', '关闭']
+const WORK_REFRESH_LABELS: Record<string, string> = {
+  仅无目标时长: '仅无目标时长时免费刷新（保守）',
+  低品质免费刷新: '无橙/红卡时用每日免费刷新（推荐）',
+  '免费+刷新券刷橙红': '免费 + 背包刷新券刷橙/红（绝不花钻买）',
+  关闭: '不自动刷新',
+}
 const CARE_METHODS = ['ocr检测', '一键护理']
-const EMPLOYED_ACTIONS = ['等到25/75（小于45min）', '等到25/75', '立刻召回', '让利雇主（不召回）']
+const EMPLOYED_ACTIONS = ['立刻召回', '让利雇主（不召回）', '等到25/75（小于45min）', '等到25/75']
+const EMPLOYED_ACTION_LABELS: Record<string, string> = {
+  立刻召回: '立刻召回（推荐，新版已取消 25/75 分摊）',
+  '让利雇主（不召回）': '不召回（小号工具人模式，不计自己 8h 疲劳）',
+  '等到25/75（小于45min）': '等到25/75（小于45min）（旧版兼容）',
+  '等到25/75': '等到25/75（旧版兼容）',
+}
 const ADVENTURE_TYPES = ['附近走走', '诗和远方']
 /** 「等他空闲」时干什么（work.hire_wait_action，仅 hire_wait 开启时可选） */
 const HIRE_WAIT_ACTIONS = ['不做任何事情', '去冒险', '继续打工']
@@ -107,8 +137,8 @@ export const GROUPS: Record<string, GroupDef> = {
         fields: [
           { key: 'work_enabled', label: '启用打工', kind: 'bool' },
           { key: 'work_location', label: '打工地点', kind: 'select', opts: ['@work_locations'] },
-          { key: 'work_duration', label: '打工时长', kind: 'select', opts: WORK_DURATIONS },
-          { key: 'claim_ad_bonus', label: '结算领补贴', kind: 'bool', tip: '每次打工（含雇佣好友打工）结束时，在结算页顺手领「看视频 +N」金币补贴' },
+          { key: 'work_duration', label: '打工选卡策略', kind: 'select', opts: WORK_DURATIONS, optLabels: WORK_DURATION_LABELS, tip: '新版职业小镇每次随机刷 4 张蓝/紫/橙/红委托，时长不固定且高品质收益远高于低品质。推荐选「最高单位金币」，自动挑金币/分钟最高的卡' },
+          { key: 'work_refresh_mode', label: '委托刷新策略', kind: 'select', opts: WORK_REFRESH_MODES, optLabels: WORK_REFRESH_LABELS, tip: '每天 0 点送 1 次免费刷新；「免费+刷新券」模式只在有背包券时最多刷 3 次，遇到购买弹窗立即关闭、绝不花钻' },
         ],
       },
       {
@@ -123,8 +153,8 @@ export const GROUPS: Record<string, GroupDef> = {
       {
         title: '被雇佣托管',
         fields: [
-          { key: 'employed_enabled', label: '启用被雇佣托管', kind: 'bool', tip: '在下面的时间段内按间隔出门检查；被雇佣后按处理方式决定什么时候召回' },
-          { key: 'employed_action', label: '处理方式', kind: 'select', opts: EMPLOYED_ACTIONS },
+          { key: 'employed_enabled', label: '启用被雇佣托管', kind: 'bool', tip: '在下面的时间段内按间隔出门检查；新版已取消 25/75 分摊（双方均享最高加成），且被雇佣不计入自己的 8 小时疲劳时长' },
+          { key: 'employed_action', label: '处理方式', kind: 'select', opts: EMPLOYED_ACTIONS, optLabels: EMPLOYED_ACTION_LABELS },
           { key: 'employed_interval', label: '检查间隔', kind: 'int', unit: '秒' },
         ],
       },
@@ -154,13 +184,15 @@ export const GROUPS: Record<string, GroupDef> = {
       {
         title: '道具',
         fields: [
-          { key: 'items_enabled', label: '学习/打工用道具', kind: 'bool', tip: '上课、打工开始时自动用衣橱里的道具提升表现。每次课 / 每次打工用 1 个，用的是游戏默认推荐的那个（面板正中），不会动钻石购买入口' },
+          { key: 'items_enabled', label: '学习/打工用道具', kind: 'bool', tip: '上课、打工开始时自动用进行中卡片底部的增益道具（高钙奶/咕噜酸奶等，提高属性与 A+ 概率）。每次用 1 个，绝不点 0 库存/钻石购买' },
           { key: 'items_study_per_day', label: '每天学习用几个', kind: 'int', unit: '个', enabledWhen: 'items_enabled', tip: '0 = 不用；-1 = 用完（不限每天，每节课 1 个，一直上到库存见底）' },
-          { key: 'items_work_per_day', label: '每天打工用几个', kind: 'int', unit: '个', enabledWhen: 'items_enabled', tip: '学习能用的道具和打工能用的道具不一样（面板由游戏按上下文过滤），两边的用量分开算' },
+          { key: 'items_work_per_day', label: '每天打工用几个', kind: 'int', unit: '个', enabledWhen: 'items_enabled', tip: '学习能用的道具和打工能用的道具不一样（由游戏按上下文过滤），两边的用量分开算' },
+          { key: 'items_hourglass_enabled', label: '晨光沙漏自动加速', kind: 'bool', tip: '独立于上方道具开关：晨光沙漏免费随时间自动回复充能（上限 100），且加速不计入每日 8 小时疲劳累计时长' },
+          { key: 'items_hourglass_threshold', label: '沙漏保留下限', kind: 'int', unit: '个', enabledWhen: 'items_hourglass_enabled', tip: '库存超过该值时，在学习/打工开始后自动消耗超出部分加速（每次 -1 分钟，单次最多 20 次）。设 80 = 防满 100 溢出浪费，设 0 = 尽量用完' },
         ],
         notes: [
-          { t: '用的是什么', b: '出门页「正在学习 / 正在打工」卡片上的 + → 道具面板 → 点正中的那个道具，库存 -1。面板里「已喝 N/M 杯」会显示这次会话用掉了几杯。' },
-          { t: '不碰什么', b: '钻石购买入口固定绕开：面板右边那个 + 是商店；没有可用道具时（打工的道具要花钻石买）点卡片上的 + 也会直接弹「购买道具」，程序只关掉走人，不点商品也不点购买。库存空了同样自动跳过，不影响上课/打工。' },
+          { t: '用的是什么', b: '新版直接在进行中卡片底部点击有库存的道具槽（高钙奶/咕噜酸奶/晨光沙漏）；旧版兼容走「+ → 道具面板」。' },
+          { t: '不碰什么', b: '库存为 0 的道具槽与钻石购买入口固定绕开，绝不花钻。沙漏加速时至少保留 1 分钟余量，避免连点打断收尾登记。' },
         ],
       },
       {
@@ -215,6 +247,7 @@ export const GROUPS: Record<string, GroupDef> = {
         title: '每日福利',
         fields: [
           { key: 'daily_gift_enabled', label: '每天领衣橱道具', kind: 'bool', tip: '主页面右上角「装扮」→「道具」：领每日福利（免费），并看广告领「看广告礼包」（每天各一次）' },
+          { key: 'claim_ad_bonus', label: '结算看广告领奖励', kind: 'bool', tip: '学习/打工结束进入结算页时，顺手看广告领额外奖励（如新版学习结算页「广告任务 · 高钙奶 +1」或旧版打工补贴）' },
         ],
       },
       {

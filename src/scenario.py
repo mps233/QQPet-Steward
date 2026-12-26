@@ -15,7 +15,8 @@ from .config import find_adb, load_config
 from .locators import LOCATORS, ocr_screen
 from .locators import see as locate
 from .locators import see_all as locate_all
-from .ocr import ocr_fullscreen, parse_employed_ratio, parse_employed_remaining
+from .ocr import (ocr_fullscreen, ocr_texts, parse_activity_remaining,
+                  parse_employed_ratio, parse_employed_remaining)
 from .progress import (
     HIRE_FRIEND_PROGRESS_FILE,
     count_cross,
@@ -114,9 +115,28 @@ _REWARD_NOTE_STOP = ('教师评语', '打工总结', '分享', '继续学习', '
 # 主人名实测有「四月南檐上雨」这类长名，给到 20 字符。
 _REWARD_HIRE_RE = re.compile(
     r'我(雇佣了|被)([^（）()，。！？!?]{1,12})[（(]\s*主人\s*[:：]\s*([^）)]{1,20})[）)]')
-# 结算页固定标题词：定位宠物名时不能把它们当成昵称
+# 结算页固定标题词：定位宠物名/新版课程名与岗位名时不能把它们当成名称
 _REWARD_TITLE_WORDS = ('成绩', '宠物成绩单', '工资明细', '打工总结', '教师评语',
-                       '小提示', '分享', '内容由AI生成')
+                       '小提示', '分享', '内容由AI生成', '恭喜完成', '恭喜亮成',
+                       '本次获得', '再学一次', '再次打工', '非常好', '结课图鉴')
+_NEW_SETTLE_BADGE_SKIP = frozenset(_REWARD_TITLE_WORDS)
+
+
+def _extract_new_settle_title(toks: list[str]) -> str:
+    """新版结算页（恭喜完成 / 2026/12/26 10:06 / <课程或岗位名> / 本次获得）：
+    提取日期之后、'本次获得'之前的徽章名（如 '基础跨栏' / '整理义卖摊'）。"""
+    di = next((i for i, t in enumerate(toks) if _REWARD_DATE_RE.search(t)), -1)
+    if di < 0:
+        return ''
+    end = next((i for i, t in enumerate(toks[di + 1:], di + 1) if '本次获得' in t), len(toks))
+    for t in toks[di + 1:end]:
+        s = t.strip()
+        if (2 <= len(s) <= 16 and s not in _NEW_SETTLE_BADGE_SKIP
+                and not re.fullmatch(r'[A-D][+＋]?', s)
+                and not re.fullmatch(r'[\d\s:：/+-]+', s)
+                and any('\u4e00' <= ch <= '\u9fff' for ch in s)):
+            return s
+    return ''
 
 
 def parse_session_reward(kind: str, texts) -> dict:
@@ -198,7 +218,8 @@ def parse_session_reward(kind: str, texts) -> dict:
                     out['hired_by'], out['hired_by_owner'] = who, owner
         if '疲惫' in t or '收益减少' in t:
             out['tired'] = True
-    # 成绩等级：只在"成绩"那一行附近取（单字母 token 满地都是，不能全屏乱认）。
+    # 成绩等级：只在"成绩"那一行附近取（单字母 token 满地都是，不能全屏乱认）；
+    # 新版学习结算页没有"成绩"前缀，但有"本次获得"/"再学一次"且照片右下角有独立 A+/A/B+ 印章。
     # 注意别用 \b 切中文——'绩A' 之间 \w 到 \w 没有词边界，实测切不出来。
     if gi >= 0:
         for t in toks[gi:gi + 3]:
@@ -207,6 +228,18 @@ def parse_session_reward(kind: str, texts) -> dict:
             if m:
                 out['grade'] = m.group(1)
                 break
+    elif kind == 'school' and any(k in t for t in toks for k in ('本次获得', '再学一次')):
+        for t in toks:
+            m = re.fullmatch(r'([A-D][+＋]?)', t.strip())
+            if m:
+                out['grade'] = m.group(1)
+                break
+    # 新版学习/打工结算页：课程/岗位名直接印在照片左上角徽章（无"课程:"或"(10分钟)"后缀）
+    if any(k in t for t in toks for k in ('本次获得', '再学一次', '再次打工')):
+        if kind == 'school' and not out['course']:
+            out['course'] = _extract_new_settle_title(toks)
+        elif kind == 'work' and not out['job']:
+            out['job'] = _extract_new_settle_title(toks)
     # "小提示"那段（疲惫等原因）：锚点之后连着吃几项，撞到已知标题就停。
     # 这段比 tired 布尔值更能说明"为什么收益少"，原文入库便于回头核对。
     ni = next((i for i, t in enumerate(toks) if t in ('小提示', '提示')), -1)
@@ -292,9 +325,9 @@ def record_session_reward(kind: str, texts, extra: dict | None = None) -> None:
     """
     try:
         toks = [str(t).strip() for t in texts]
-        if kind == 'school' and any('打工总结' in t for t in toks):
+        if kind == 'school' and any(('打工总结' in t or '再次打工' in t) for t in toks):
             return
-        if kind == 'work' and any('教师评语' in t for t in toks):
+        if kind == 'work' and any(('教师评语' in t or '再学一次' in t) for t in toks):
             return
         sig = next((t for t in toks if _REWARD_DATE_RE.search(t)), '')
         if not sig:
@@ -341,7 +374,9 @@ MAIN_PAGE_ATTEMPTS = 10    # 回主页面最多尝试次数（识别 main_sign /
 # 重新渲染，back 后先等再检查，避免没等到主页就连环按退把宠物模块整个退回桌面；
 # 连续 back 未回主页时改用官方 scheme 重开宠物页兜底（详见 ensure_main_page）
 BACK_SETTLE_SECONDS = 2.0      # 每次 back 后等页面渲染的秒数
-SCHEME_FALLBACK_BACKS = 3      # 连续 back 达到该次数仍未回主页 → scheme 重开
+# 新版出门玩法层级更深（主页面 → 出门 → 职业小镇/宠物学园 → 建筑面板 → 进行中卡片，共 4 层），
+# 需 5 次连续 back 仍未回主页再触发 scheme 重开，避免正常 4 次返回被误重开
+SCHEME_FALLBACK_BACKS = 5      # 连续 back 达到该次数仍未回主页 → scheme 重开
 SCHEME_REOPEN_WAIT = 20.0      # scheme 重开后等主页面渲染的超时（秒）
 BUSY_GATE_ATTEMPTS = 2     # 出门后进行中状态的检测次数（活动面板加载有几秒延迟）
 LEAVE_HOME_ATTEMPTS = 3    # 点击出门失败（点完 main_sign 仍在主页面）时的重试次数
@@ -619,7 +654,8 @@ class DeviceScenario:
             texts = [t for t, *_ in ocr_screen(screen)]
         except Exception:  # noqa: BLE001 —— 判不出来就当不是，不影响原流程
             return False
-        if any('教师评语' in t for t in texts) or any('打工总结' in t for t in texts):
+        if any(k in t for t in texts for k in (
+                '教师评语', '打工总结', '再学一次', '再次打工', '本次获得')):
             return True
         try:
             return bool(self.see('adventure_end', screen, source))
@@ -748,6 +784,35 @@ class DeviceScenario:
             log(f'点击出门后仍在主页面，重试点击出门（{attempt}/{LEAVE_HOME_ATTEMPTS}）')
         raise RuntimeError(f'点击出门 {LEAVE_HOME_ATTEMPTS} 次后仍停留在主页面')
 
+    def _dismiss_cert_popup(self, screen=None, source=None) -> bool:
+        """关闭新版学习最后一节结课时弹出的「恭喜结课」纪念卡（点击空白处退出）。"""
+        hit = self.see('course_cert_popup', screen, source)
+        if not hit:
+            return False
+        log('检测到结课纪念卡弹窗，点击空白处关闭')
+        w, h = self.dev.window_size()
+        self.click(w // 2, int(h * 0.92))
+        time.sleep(CLICK_INTERVAL)
+        return True
+
+    def _exit_settlement(self, screen=None, source=None, label: str = '') -> None:
+        """退出结算页：旧版点 quit（content-desc="返回"），新版结算页返回箭头无 desc，
+        回落 go_back() / Android 系统返回键。"""
+        quit_hit = self.see('quit', screen, source)
+        if quit_hit:
+            self.click(quit_hit[0], quit_hit[1])
+            time.sleep(CLICK_INTERVAL)
+            return
+        if self.go_back(screen, source):
+            time.sleep(CLICK_INTERVAL)
+            return
+        if hasattr(self, 'dev') and hasattr(self.dev, 'd'):
+            log(f'{label + ": " if label else ""}未找到 quit 按钮，使用系统返回退出结算页')
+            self.dev.d.press('back')
+            time.sleep(CLICK_INTERVAL)
+        else:
+            log(f'{label + ": " if label else ""}未找到 quit 按钮，直接返回')
+
     def wait_end(self, in_name: str, end_name: str, check_interval: float | None = None,
                  encourage: bool = False) -> None:
         """等待 end_name 出现并点 quit 退出，期间点 in_name 画面防设备休眠。
@@ -764,6 +829,8 @@ class DeviceScenario:
         last_encourage_log = 0.0
         while True:
             screen, source = self.snapshot()
+            if end_name == 'school_end' and self._dismiss_cert_popup(screen, source):
+                continue
             hit = self.see(end_name, screen, source)
             if hit:
                 log(f'检测到结束标志 {end_name} (score={hit[2]:.2f})')
@@ -773,9 +840,8 @@ class DeviceScenario:
                     record_session_reward(
                         'school' if end_name == 'school_end' else 'work',
                         [t for t, *_ in ocr_screen(screen)])
-                    if end_name == 'work_end':
-                        # 每次打工结束都在结算页上把「看视频 +N」补贴领掉（点 quit 之前）
-                        self.claim_settlement_ad_bonus('（等待结束）')
+                    # 学习/打工结算页顺手领广告奖励（学习「广告任务 · 高钙奶 +1」或旧版打工「看视频 +N」）
+                    self.claim_settlement_ad_bonus('（等待结束）')
                 break
             cur = self.see(in_name, screen, source)
             if cur:
@@ -799,12 +865,7 @@ class DeviceScenario:
             # 非阻塞调度的鼓励主要靠 defer_busy_end/_defer_busy 登记 pending 时
             # 在进行中页面就地点击）
             self._encourage_burst()
-        quit_hit = self.see('quit')
-        if quit_hit:
-            self.click(quit_hit[0], quit_hit[1])
-            time.sleep(CLICK_INTERVAL)
-        else:
-            log('未找到 quit 按钮，直接返回')
+        self._exit_settlement()
 
     def see_employed_sign(self, screen):
         """被雇佣召回标志：面板分成比例行"雇佣者 x% 被雇佣者 y%"，
@@ -940,11 +1001,11 @@ class DeviceScenario:
         self._recall_employed()
 
     def read_remaining_seconds(self, screen=None) -> int | None:
-        """OCR 整屏"剩余 HH:MM:SS"倒计时（学习/打工/冒险/被雇佣面板通用），
+        """OCR 整屏剩余时间倒计时（兼容旧版「剩余 HH:MM:SS」与新版「工作中 44:59」/「制作中 10:00」），
         返回剩余秒数或 None。"""
         if screen is None:
             screen = self.screen()
-        rem = parse_employed_remaining(ocr_screen(screen))
+        rem = parse_activity_remaining(ocr_screen(screen))
         return rem[0] if rem else None
 
     def detect_busy_remaining(self, attempts: int = BUSY_GATE_ATTEMPTS) -> tuple[str, int] | None:
@@ -1016,18 +1077,32 @@ class DeviceScenario:
         if times <= 0:
             return
         clicked = 0
-        # 先找一次按钮位置（see 是全树 dump ~0.8s，按钮位置固定；找到后单轮连点
-        # 不再重查。找不到短等重试几次仍没有就放弃——按钮可能不在当前页/未渲染）
+        # 先找旧版/地图气泡上的"鼓励宠物"按钮（位置固定，找到后单轮连点不再重查）
         hit = None
-        for _ in range(3):
+        for _ in range(2):
             hit = self.see('encourage_pet')
             if hit:
                 break
             time.sleep(0.1)
-        if not hit:
+        if hit:
+            x, y = hit[0], hit[1]
+        elif self.see('prop_v2_help'):
+            # 新版进行中卡片（outdoor v2）：没有独立"鼓励宠物"按钮，
+            # 直接摸卡片右上角宠物头像（位于「工作中/制作中 MM:SS」上方）
+            x, y = self.dev.rel(570, 530)
+            try:
+                screen = self.screen()
+                h, w = screen.shape[:2]
+                rem = parse_activity_remaining(ocr_screen(screen))
+                if rem is not None:
+                    # 自己宠物在卡片最右侧（有伙伴时伙伴在左、自己在右）
+                    x = max(rem[1], int(w * 0.78))
+                    y = max(int(h * 0.35), rem[2] - int(h * 0.055))
+            except Exception:
+                pass
+        else:
             log(f'鼓励宠物: 未找到按钮，跳过（0/{times} 次）')
             return
-        x, y = hit[0], hit[1]
         for _ in range(times):
             self.click(x, y)
             clicked += 1
@@ -1048,30 +1123,158 @@ class DeviceScenario:
             time.sleep(0.6)
         return None
 
-    def apply_session_items(self, kind: str) -> bool:
-        """上课/打工开始后，用 1 个道具提升这次的表现（见 src/items.py）。
+    def _use_v2_session_item(self, kind: str, label: str, cfg, source) -> bool | None:
+        """新版进行中卡片（outdoor v2）直出道具栏（outdoor_v2_prop_N）。
 
-        kind: 'study' | 'work'（学习/打工能用的道具不一样，面板由游戏自己按上下文
-        过滤，账也分开记）。
+        返回 True（用掉 1 个）/ False（卡片有新版道具栏但库存全为 0）/ None（非新版页面，回落旧逻辑）。
+        绝不点击库存为 0 的槽位（点 0 库存会弹钻石购买页）。
+        """
+        v2_slots = items.v2_prop_slots(source)
+        if not v2_slots:
+            return None
+        screen = self.screen()
+        if not hasattr(screen, 'shape'):
+            return None
+        chosen = None
+        chosen_stock = None
+        for slot in v2_slots:
+            x1, y1, x2, y2 = slot['x1'], slot['y1'], slot['x2'], slot['y2']
+            # 只裁图标区域（上方 75%，排除底部 '+500金币' 效果文字）读库存数字
+            crop_y2 = y1 + max(1, int((y2 - y1) * 0.75))
+            crop = screen[y1:crop_y2, x1:x2]
+            stock = items.parse_v2_slot_stock([t for t, *_ in ocr_texts(crop)])
+            if stock is not None and stock > 0:
+                chosen = slot
+                chosen_stock = stock
+                break
+        if chosen is None:
+            log(f'道具: 新版道具栏所有道具库存均为 0（或无法识别库存），跳过本次')
+            return False
+        log(f'道具: 点击新版道具槽 {chosen["desc"]} ({chosen["cx"]}, {chosen["cy"]})'
+            f'，当前库存 {chosen_stock}')
+        self.click(chosen['cx'], chosen['cy'])
+        time.sleep(1.2)
+        after_screen = self.screen()
+        if hasattr(after_screen, 'shape'):
+            x1, y1, x2, y2 = chosen['x1'], chosen['y1'], chosen['x2'], chosen['y2']
+            crop_y2 = y1 + max(1, int((y2 - y1) * 0.75))
+            after_stock = items.parse_v2_slot_stock(
+                [t for t, *_ in ocr_texts(after_screen[y1:crop_y2, x1:x2])])
+            if after_stock is not None and after_stock >= chosen_stock:
+                log(f'道具: 点完库存未减少（{chosen_stock} → {after_stock}）：'
+                    '可能已达本次会话使用上限，跳过')
+                return False
+            if after_stock is not None:
+                log(f'道具: 使用成功，库存 {chosen_stock} → {after_stock}')
+        items.record_use(kind, chosen['desc'])
+        _day, counts = items.load_usage()
+        limit = items.daily_limit(cfg, kind)
+        log(f'道具: 今天{label}已用 {counts.get(kind, 0)} 个'
+            + (f'（上限 {limit}）' if limit > 0 else '（用完为止）'))
+        return True
 
-        入口是**出门页**活动卡片上的 `prop_card_add`（那个 +）——主页面底部那张
-        状态卡没有它，所以要先出门；用完关面板、回主页面。
+    def _use_v2_hourglass(self, label: str, cfg, source=None) -> int:
+        """新版进行中卡片上的「晨光沙漏」防溢出自动加速（免费自动充能、不计入 8h 疲劳）。
+
+        返回本次实际消耗次数；消耗后若已登记 pending 会同步缩短 pending['until']。
+        """
+        if not bool(getattr(cfg, 'hourglass_enabled', False)):
+            return 0
+        if source is None:
+            source = self.dev.hierarchy()
+        slot = items.v2_hourglass_slot(source)
+        if not slot:
+            return 0
+        screen = self.screen()
+        if not hasattr(screen, 'shape'):
+            return 0
+        x1, y1, x2, y2 = slot['x1'], slot['y1'], slot['x2'], slot['y2']
+        crop_y2 = y1 + max(1, int((y2 - y1) * 0.75))
+        stock = items.parse_v2_slot_stock(
+            [t for t, *_ in ocr_texts(screen[y1:crop_y2, x1:x2])])
+        threshold = int(getattr(cfg, 'hourglass_threshold', 80) or 0)
+        rem_secs = self.read_remaining_seconds(screen)
+        taps = items.compute_hourglass_taps(stock, threshold, rem_secs)
+        if taps <= 0:
+            if stock is not None:
+                log(f'沙漏: 当前库存 {stock}（保留下限 {threshold}，剩余 '
+                    f'{(rem_secs // 60) if rem_secs else "?"} 分），本次不加速')
+            return 0
+        log(f'沙漏: {label}开始自动加速（库存 {stock} > 保留下限 {threshold}，计划点击 {taps} 次）')
+        clicked = 0
+        for _ in range(taps):
+            self.click(slot['cx'], slot['cy'])
+            clicked += 1
+            time.sleep(0.45)
+        time.sleep(0.8)
+        after_screen = self.screen()
+        after_stock = None
+        new_rem = None
+        if hasattr(after_screen, 'shape'):
+            after_stock = items.parse_v2_slot_stock(
+                [t for t, *_ in ocr_texts(after_screen[y1:crop_y2, x1:x2])])
+            new_rem = self.read_remaining_seconds(after_screen)
+        actual_used = (
+            max(0, stock - after_stock)
+            if (stock is not None and after_stock is not None)
+            else clicked
+        )
+        if self.pending is not None and (actual_used > 0 or new_rem is not None):
+            if new_rem is not None and new_rem > 0:
+                self.pending['until'] = datetime.now() + timedelta(
+                    seconds=new_rem + DEFER_END_MARGIN_SECONDS)
+            elif actual_used > 0:
+                self.pending['until'] = max(
+                    datetime.now() + timedelta(seconds=10),
+                    self.pending['until'] - timedelta(seconds=actual_used * 60),
+                )
+        log(f'沙漏: {label}加速完成，点击 {clicked} 次'
+            + (f'（库存 {stock} → {after_stock}）' if after_stock is not None else '')
+            + (f'，新收尾时间 {self.pending["until"]:%H:%M:%S}' if self.pending else ''))
+        return actual_used
+
+    def apply_session_items(self, kind: str, on_active_sheet: bool = False) -> bool:
+        """上课/打工开始后，用 1 个道具提升表现 + 可选晨光沙漏防溢出加速（见 src/items.py）。
+
+        kind: 'study' | 'work'（学习/打工能用的道具不一样，账也分开记）。
+        on_active_sheet=True 表示当前已停在新版进行中卡片页，无需先回主页面再出门。
+
+        兼容两套入口：
+        - 新版（outdoor v2）：进行中卡片底部直出 `outdoor_v2_prop_N` 与晨光沙漏；
+        - 旧版：出门页活动卡片上的 `prop_card_add`（+）→ 道具面板 → 点居中槽。
 
         **这个方法绝不抛异常**：调用方紧接着就要把 pending 交给调度器收尾，
         用道具失败只该少喝一杯奶，不该让这一节课/这次打工失败或走恢复链路。
-        真机上会出问题的点都做了兜底：卡片没有 +（打工卡片可能压根没有道具位）、
-        面板打不开、面板里没有槽位、点完"已喝"没变化（库存空了/点偏了）。
         """
         cfg = self.cfg.items
-        ok, why = items.can_use(cfg, kind)
-        if not ok:
+        want_prop, why = items.can_use(cfg, kind)
+        want_hg = bool(getattr(cfg, 'hourglass_enabled', False))
+        if not want_prop and not want_hg:
             log(f'道具: {why}，本次不用')
             return False
         label = items.KIND_NAMES.get(kind, kind)
         deadline = time.monotonic() + self.APPLY_ITEMS_TIMEOUT
         try:
-            self.ensure_main_page()
-            self.leave_home()
+            if not on_active_sheet:
+                self.ensure_main_page()
+                self.leave_home()
+            src = self.dev.hierarchy()
+            # 新版（outdoor v2）优先：进行中卡片上直出道具槽，免开面板
+            used_prop = False
+            v2_handled = False
+            if want_prop:
+                v2_res = self._use_v2_session_item(kind, label, cfg, src)
+                if v2_res is not None:
+                    used_prop = bool(v2_res)
+                    v2_handled = True
+            else:
+                log(f'道具: {why}，本次只检查沙漏')
+                v2_handled = bool(items.v2_hourglass_slot(src) or items.v2_prop_slots(src))
+            used_hg = 0
+            if want_hg:
+                used_hg = self._use_v2_hourglass(label, cfg, src)
+            if v2_handled or not want_prop:
+                return used_prop or used_hg > 0
             plus = self._wait_prop(lambda: self.see('prop_card_add'), deadline, 8)
             if not plus:
                 log(f'道具: {label}卡片上没有「+」（这个活动可能不支持道具），跳过')
@@ -1164,6 +1367,8 @@ class DeviceScenario:
         in_progress = False
         for _attempt in range(FINISH_DETECTION_ATTEMPTS):
             screen, source = self.snapshot()
+            if pend['end_name'] == 'school_end' and self._dismiss_cert_popup(screen, source):
+                continue
             if self.see(pend['end_name'], screen, source):
                 log(f"{pend['desc']}: 检测到结算页 {pend['end_name']}，收尾")
                 if pend['end_name'] == 'adventure_end':
@@ -1174,21 +1379,15 @@ class DeviceScenario:
                     record_session_reward(
                         'school' if pend['end_name'] == 'school_end' else 'work',
                         [t for t, *_ in ocr_screen(screen)])
-                    if pend['end_name'] == 'work_end':
-                        # 每次打工收尾都在结算页上把「看视频 +N」补贴领掉（点 quit 之前）
-                        self.claim_settlement_ad_bonus('（收尾）')
+                    # 学习/打工收尾都在结算页顺手领广告奖励（点 quit 之前）
+                    self.claim_settlement_ad_bonus('（收尾）')
                 if pend.get('encourage'):
                     # 结算页实测没有鼓励按钮（快速 3 轮不中即放弃），仅作兜底
                     self._encourage_burst()
-                quit_hit = self.see('quit', screen, source)
-                if quit_hit:
-                    self.click(quit_hit[0], quit_hit[1])
-                    time.sleep(CLICK_INTERVAL)
-                    # 点完 quit 已落在"出门"页面：打时间戳标记，同场景下一轮
-                    # 可以直接点活动入口，省一次 back + 出门（见 adventure.run）
-                    self._after_pending_go_out_at = time.monotonic()
-                else:
-                    log(f"{pend['desc']}: 未找到 quit 按钮，直接返回")
+                self._exit_settlement(screen, source, label=pend['desc'])
+                # 点完 quit/back 已落在外层页面：打时间戳标记，同场景下一轮
+                # 可以直接点活动入口，省一次 back + 出门（见 adventure.run）
+                self._after_pending_go_out_at = time.monotonic()
                 self.pending = None
                 pend['on_finish']()
                 return True
@@ -1266,15 +1465,25 @@ class DeviceScenario:
 
     def _detect_settlement(self, screen, source) -> str | None:
         """出门后的结算页检测（上次活动已结束未收尾，如调度器重启丢失 pending 后，
-        点出门直接出现结算页）：OCR 文案区分——"教师评语"=学习、"打工总结"=打工
-        （文案含配置的雇佣好友名称时再计一次雇佣好友）；都没有但有"分享"按钮
-        （adventure_end）=冒险结算。命中返回 'school'/'work'/'adventure'，否则 None。"""
+        点出门直接出现结算页）：兼容旧版（教师评语/打工总结）与新版（再学一次/再次打工/本次获得）；
+        都没有但有"分享"按钮（adventure_end）=冒险结算。命中返回 'school'/'work'/'adventure'，否则 None。"""
         results = ocr_screen(screen)
         texts = [t for t, *_ in results]
-        if any('教师评语' in t for t in texts):
+        has_new_gain = any('本次获得' in t for t in texts)
+        is_school = (
+            any(('教师评语' in t or '再学一次' in t) for t in texts)
+            or (has_new_gain and any(('学分' in t or '结课图鉴' in t) for t in texts))
+        )
+        if is_school:
             record_session_reward('school', texts)   # 顺手记一次收益（sig 去重）
+            # 新版学习结算页可能带冰封「广告任务 · 高钙奶 +1」，当场顺手领掉
+            self.claim_settlement_ad_bonus('（结算页）')
             return 'school'
-        if any('打工总结' in t for t in texts):
+        is_work = (
+            any(('打工总结' in t or '再次打工' in t) for t in texts)
+            or (has_new_gain and any(('工分' in t or '金币' in t) for t in texts))
+        )
+        if is_work:
             hf_name = getattr(getattr(self.cfg, 'hire_friend', None), 'friend_name', '') or ''
             hf_name = hf_name.strip()
             if hf_name and any(hf_name in t for t in texts):
@@ -1385,6 +1594,8 @@ class DeviceScenario:
                 self.ensure_main_page()
                 self.leave_home()
                 continue
+            if DeviceScenario._dismiss_cert_popup(self, screen):
+                screen = self.screen()
             hit = self._classify_busy_screen(screen)
             if hit is None:
                 if attempt < attempts:
@@ -1397,12 +1608,7 @@ class DeviceScenario:
                 if kind in ('school', 'work'):
                     # 结算页实测没有鼓励按钮（快速 3 轮不中即放弃），仅作兜底
                     self._encourage_burst()
-                quit_hit = self.see('quit', screen)
-                if quit_hit:
-                    self.click(quit_hit[0], quit_hit[1])
-                    time.sleep(CLICK_INTERVAL)
-                else:
-                    log('启动实测: 结算页未找到 quit 按钮，直接返回')
+                DeviceScenario._exit_settlement(self, screen, label='启动实测')
                 return kind, True
             if kind == 'employed':
                 return kind, False
@@ -1436,6 +1642,8 @@ class DeviceScenario:
                 self.ensure_main_page()
                 self.leave_home()
                 continue
+            if DeviceScenario._dismiss_cert_popup(self, screen):
+                screen = self.screen()
             hit = self._classify_busy_screen(screen)
             if hit is None:
                 if attempt < attempts:
@@ -1451,12 +1659,7 @@ class DeviceScenario:
                 if kind in ('school', 'work'):
                     # 结算页实测没有鼓励按钮（快速 3 轮不中即放弃），仅作兜底
                     self._encourage_burst()
-                quit_hit = self.see('quit', screen)
-                if quit_hit:
-                    self.click(quit_hit[0], quit_hit[1])
-                    time.sleep(CLICK_INTERVAL)
-                else:
-                    log('结算页未找到 quit 按钮，直接返回')
+                DeviceScenario._exit_settlement(self, screen, label='结算页')
                 return kind
             if kind == 'school':
                 if self.defer_wait and self._defer_busy('school', screen):

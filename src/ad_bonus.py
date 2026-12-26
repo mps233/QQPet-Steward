@@ -1,15 +1,19 @@
-"""打工结算页上的「看视频 +N」金币补贴领取流程。
+"""结算页广告奖励领取流程（学习「广告任务 · 高钙奶 +1」/ 旧版打工「看视频 +N」）。
 
-**每次打工（含雇佣好友打工）结束都在结算页上顺手领一次**：打工的结算页标题就是
-「工资明细」，上面就带着这个入口（带「限时补贴」角标），不点就白丢一笔。
-挂载点是 `DeviceScenario.claim_settlement_ad_bonus()`，在三处收尾路径上调用
-（`_detect_settlement` / `finish_pending` / `wait_end`，都在点 quit 之前）。
-开关：`schedule.claim_ad_bonus`。
-
-页面文案（2026-09-29 真机实测）：
-
+**每次学习或打工（含雇佣好友打工）结束都在结算页上顺手检查并领一次**：
+- 新版学习结算页（「恭喜完成」→「本次获得」，2026-12 真机实测）：
+    未领 = 冰封道具卡片 + 右上角「广告任务」角标 + 下方「高钙奶 +1」（不写死物品名）
+    已领 = 冰封消失、角标变绿色勾选 ✓（「广告任务」文字消失）
+  点卡片直接进入 30 秒全屏激励视频（无二次弹窗），播完出现「恭喜已获得奖励」横幅，
+  点右上角 `点击退出关闭视频` → 回结算页弹「恭喜获得 / 高钙奶 / 点击空白处退出」→
+  点顶部空白安全区关掉弹层。该格子只在实时结算页出现，退回足迹重看即消失。
+- 旧版打工结算页（「工资明细」，2026-09-29 真机实测）：
     未领 = 灰色锁图标 +「看视频 +49」+ 右上角「限时补贴」角标
     已领 = 角标变「已补贴」、卡片变「金币 +49」
+
+挂载点是 `DeviceScenario.claim_settlement_ad_bonus()`，在三处收尾路径上调用
+（`_detect_settlement` / `finish_pending` / `wait_end`，都在退出结算页之前）。
+开关：`schedule.claim_ad_bonus`。
 
 点「看视频 +N」→ 全屏激励视频广告（穿山甲/优量汇）：左上「观看 15 秒后即可
 获得奖励」倒计时（**会递减**），右上两个圆形按钮（静音 + 关闭 X）。等满倒计时
@@ -37,15 +41,19 @@ import time
 from .locators import ocr_screen
 from .progress import log
 
-# 「看视频 +49」（未领卡片文字）；兼容官方另一种文案「看视频获得49金币」
+# 「看视频 +49」（旧版打工未领卡片文字）；兼容官方另一种文案「看视频获得49金币」
 _AD_TEXT_RE = re.compile(r'看视频[^0-9\n]{0,8}?(\d{1,6})')
-# 已领标记（卡片角标）
+# 新版结算页冰封广告卡片右上角角标（「广告任务」，下方为「高钙奶 +1」等物品名）
+AD_TASK_KEY = '广告任务'
+_ITEM_COUNT_RE = re.compile(r'([^\d+\s]{1,12})\s*\+\s*(\d{1,6})')
+# 已领标记（旧版卡片角标）
 SUBSIDIZED_KEY = '已补贴'
-# 广告页左上角倒计时：「观看 15 秒后即可获得奖励」
+# 广告页左上角倒计时：「观看 15 秒后即可获得奖励」/「观看29秒后即可获得奖励」
 _AD_WATCH_RE = re.compile(r'观看\s*(\d{1,3})\s*秒')
-# 奖励到账弹层
+# 奖励到账弹层（旧版写「点击空白处关闭」，新版学习结算弹层写「点击空白处退出」）
 REWARD_KEY = '恭喜获得'
 REWARD_DISMISS_KEY = '点击空白处关闭'
+REWARD_DISMISS_KEYS = ('点击空白处关闭', '点击空白处退出')
 # 广告播完时的横幅文案（点 X **之前**就出现；与点 X 之后的「恭喜获得」弹层不同）
 AD_DONE_KEY = '恭喜已获得奖励'
 # 广告页右上角 X / 衣橱奖励弹层的定位见 src/locators.py 的 'ad_close' /
@@ -65,16 +73,51 @@ AD_RETRY = 2
 DISMISS_POINT = (0.5, 0.13)
 
 
-def claim_ad_bonus(scen, *, tag: str = '', retry: int = AD_RETRY) -> int:
-    """在当前页（工资明细 / 打工结算页）领「看视频 +N」补贴。
+def _find_ad_task_target(texts, w: int, h: int) -> tuple[int, int, str, int] | None:
+    """识别新版结算页上的「广告任务」冰封奖励卡（如「高钙奶 +1」）。
 
-    返回领到的金币数；**0 = 没领到**（已补贴 / 没有入口 / 广告没给奖励）。
+    返回 `(click_x, click_y, label, count)`；未出现返回 None。
+    不写死物品名（高钙奶/元气美式等都通用）：先锚定「广告任务」角标，再找其正下方
+    同列的物品文案（如「高钙奶+1」），把点击坐标落在角标与下方文字之间（卡片正中）。
+    """
+    badge = None
+    for t, x, y, _s in texts:
+        if AD_TASK_KEY in t:
+            badge = (x, y)
+            break
+    if badge is None:
+        return None
+    bx, by = badge
+    best_label = None
+    best_dist = float('inf')
+    for t, lx, ly, _s in texts:
+        if AD_TASK_KEY in t:
+            continue
+        dx = abs(lx - bx)
+        dy = ly - by
+        if dx <= w * 0.14 and 0 < dy <= h * 0.15:
+            m = _ITEM_COUNT_RE.search(t)
+            if m and dx + dy < best_dist:
+                best_dist = dx + dy
+                best_label = (lx, ly, m.group(1), int(m.group(2)))
+    if best_label is not None:
+        lx, ly, name, cnt = best_label
+        # 卡片按钮位于角标与底部名称之间（实测 badge y=1686, label y=1884, 卡片中心 y=1763）
+        return lx, int((by + ly) / 2), f'{name} +{cnt}', cnt
+    return int(bx - w * 0.03), int(by + h * 0.03), '广告任务奖励', 1
+
+
+def claim_ad_bonus(scen, *, tag: str = '', retry: int = AD_RETRY) -> int:
+    """在当前结算页领广告奖励（新版「广告任务 · 高钙奶 +1」或旧版「看视频 +N」）。
+
+    返回领到的数量（金币数或道具件数）；**0 = 没领到**（已领 / 没有入口 / 广告没给奖励）。
     只记日志、不抛异常：调用方多在收尾路径上，不能被它挡住。
 
     scen 需要提供：`screen()`、`click(x, y)`、`dev.window_size()`。
     """
     prefix = f'{tag}: ' if tag else ''
     last_bonus = 0
+    last_mode = ''
     for attempt in range(1, retry + 1):
         try:
             texts = ocr_screen(scen.screen())
@@ -87,26 +130,50 @@ def claim_ad_bonus(scen, *, tag: str = '', retry: int = AD_RETRY) -> int:
                 return last_bonus
             return 0
         target = None
+        mode = ''
         for t, x, y, _s in texts:
             m = _AD_TEXT_RE.search(t)
             if m:
-                target = (x, y, int(m.group(1)))
+                bonus = int(m.group(1))
+                target = (x, y, f'看视频 +{bonus}', bonus)
+                mode = 'video'
                 break
         if target is None:
+            w, h = scen.dev.window_size()
+            ad_task = _find_ad_task_target(texts, w, h)
+            if ad_task is not None:
+                tx, ty, label, cnt = ad_task
+                target = (tx, ty, f'广告任务（{label}）', cnt)
+                mode = 'ad_task'
+        if target is None:
+            is_new_settlement = any(
+                ('再次打工' in t or '再学一次' in t or '本次获得' in t)
+                for t, *_ in texts
+            )
+            if attempt > 1 and last_bonus and last_mode == 'ad_task' and is_new_settlement:
+                # 新版「广告任务」领完后角标变绿勾、「广告任务」文字消失：说明上一次其实领到了
+                return last_bonus
+            if is_new_settlement:
+                log(f'{prefix}新版结算页无广告奖励入口，跳过')
+                return 0
             if attempt < retry:
-                # 明细页标题先出来、补贴卡片后渲染，紧接着 OCR 可能两者都没读到
+                # 旧版明细页标题先出来、补贴卡片后渲染，紧接着 OCR 可能两者都没读到
                 # （实测踩过：判成"没有入口"直接跳过，白丢一笔）。稍等重看一次。
                 log(f'{prefix}页面还没渲染出补贴卡片，稍等重看')
                 time.sleep(1.5)
                 continue
-            log(f'{prefix}没有"看视频"补贴入口（已过期/非打工页），跳过')
+            log(f'{prefix}没有广告奖励入口（已过期/无广告任务），跳过')
             return 0
-        x, y, bonus = target
+        x, y, desc, bonus = target
         last_bonus = bonus
-        log(f'{prefix}点"看视频 +{bonus}"看广告领补贴（第 {attempt}/{retry} 次）')
+        last_mode = mode
+        log(f'{prefix}点"{desc}"看广告领奖励（第 {attempt}/{retry} 次）')
         scen.click(x, y)
         if watch_ad(scen, prefix):
-            log(f'{prefix}领取成功，+{bonus} 金币')
+            if mode == 'video':
+                log(f'{prefix}领取成功，+{bonus} 金币')
+            else:
+                log(f'{prefix}领取成功：{desc}')
             return bonus
         log(f'{prefix}第 {attempt} 次广告没拿到奖励'
             + ('，重试一次' if attempt < retry else ''))
@@ -161,7 +228,8 @@ def watch_ad(scen, prefix: str = '', *, max_wait: float = AD_MAX_WAIT,
         if any(AD_DONE_KEY in t for t, *_ in texts):
             saw_done = True
             break  # 播完横幅已出现（点 X 之后才会弹「恭喜获得」明细）
-        if any(REWARD_KEY in t or REWARD_DISMISS_KEY in t for t, *_ in texts):
+        if any(REWARD_KEY in t or any(k in t for k in REWARD_DISMISS_KEYS)
+               for t, *_ in texts):
             break  # 奖励弹层已经出现（有的广告直接发奖）
         hit = None
         for t, _x, y, _s in texts:
@@ -181,6 +249,8 @@ def watch_ad(scen, prefix: str = '', *, max_wait: float = AD_MAX_WAIT,
         misses = 0
         close_y = hit[1]
         if hit[0] <= 1:
+            # 倒计时还剩 1 秒时多等 1.5 秒让「恭喜已获得奖励」落定，避免提前点 X 丢奖
+            time.sleep(1.5)
             break
     log(f'{prefix}广告结束，点右上角关闭领奖励')
     hit = scen.see('ad_close')
@@ -205,7 +275,8 @@ def confirm_reward(scen, prefix: str = '') -> bool:
     checks = 0
     while time.time() < deadline:
         texts = [t for t, *_ in ocr_screen(scen.screen())]
-        if any(REWARD_KEY in t or AD_DONE_KEY in t or REWARD_DISMISS_KEY in t
+        if any(REWARD_KEY in t or AD_DONE_KEY in t
+               or any(k in t for k in REWARD_DISMISS_KEYS)
                for t in texts):
             seen = True
             break

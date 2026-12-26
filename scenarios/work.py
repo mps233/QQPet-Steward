@@ -62,8 +62,195 @@ PROGRESS_FILE = WORK_PROGRESS_FILE
 # 进入打工地点面板的最多重试次数（点空/页面加载慢时快速重试，不再长时间确认）
 WORK_PLACE_ATTEMPTS = 3
 
-# 打工时长选择 -> 工作选择框（打工与雇佣好友共用，配置 work.duration）
-DURATION_BOXES = {'10分钟': 'select_box_1', '45分钟': 'select_box_2', '2小时': 'select_box_3'}
+# 打工时长/策略选择 -> 旧版 3 槽位兜底映射（智能策略在旧版 UI 上退回 45分钟/2小时）
+DURATION_BOXES = {
+    '最高单位金币': 'select_box_2',
+    '最高工分效率': 'select_box_2',
+    '最高单次金币': 'select_box_3',
+    '10分钟': 'select_box_1',
+    '45分钟': 'select_box_2',
+    '2小时': 'select_box_3',
+    '4小时': 'select_box_3',
+}
+WORK_DURATION_MINUTES = {'10分钟': 10, '45分钟': 45, '2小时': 120, '4小时': 240}
+WORK_SMART_STRATEGIES = frozenset({'最高单位金币', '最高工分效率', '最高单次金币'})
+WORK_REFRESH_MODES = ('仅无目标时长', '低品质免费刷新', '免费+刷新券刷橙红', '关闭')
+QUALITY_RANK = {'': 0, '蓝': 1, '紫': 2, '橙': 3, '红': 4}
+HIGH_QUALITIES = frozenset({'橙', '红'})
+V2_TICKET_REFRESH_MAX = 3  # 免费+刷新券模式单次开工最多消耗几张背包刷新券（防死循环）
+# 新版宠物职业小镇地图 8 栋建筑的原生 content-desc（2026-12 真机实测）
+TOWN_CAREER_DESCS = {
+    '彩虹画室': 'career_1',
+    '迷雾侦探所': 'career_2',
+    '星尘魔法塔': 'career_3',
+    '咕噜厨房': 'career_4',
+    '竹影武馆': 'career_5',
+    '云朵梦舍': 'career_6',
+    '闪耀星屋': 'career_7',
+    '风铃旅社': 'career_8',
+}
+_V2_NON_JOB_DESCS = frozenset({
+    '返回', '图鉴', '职业树', '委托小手册', '免费刷新委托清单', '购买刷新券',
+    '关闭', '提示', '雇佣', '开始打工', '打工中', '体力不足', '清洁不足',
+    '照顾一下', '移除伙伴', '引导蒙层', '引导文案',
+})
+_V2_WORK_MIN_RE = re.compile(r'(\d{1,3})\s*分钟')
+_V2_WORK_HOUR_RE = re.compile(r'(\d+(?:\.\d+)?)\s*小时')
+_V2_REWARD_PLUS_RE = re.compile(r'[+＋]\s*(\d{1,6})')
+
+
+def _minutes_to_duration_label(mins: int) -> str:
+    """实际委托分钟数 → 进度/配额持久化文案（如 120 → '2小时'，240 → '4小时'，45 → '45分钟'）。"""
+    if mins == 120:
+        return '2小时'
+    if mins == 240:
+        return '4小时'
+    return f'{mins}分钟'
+
+
+def classify_card_quality(screen, card: dict) -> str:
+    """从新版委托卡左上角品质宝石的 HSV 色相识别品质（红/橙/紫/蓝，未知返回 ''）。
+
+    真机实测（1080×2412，云朵梦舍 + 风铃旅社 8 张卡 8/8 精确分离）：
+      红: H<=8 或 H>=165  /  橙: 9..28  /  蓝: 95..125  /  紫: 126..164
+    """
+    if screen is None or not hasattr(screen, 'shape'):
+        return ''
+    try:
+        import cv2
+        import numpy as np
+        h_img, w_img = screen.shape[:2]
+        x1, y1, x2, y2 = card['x1'], card['y1'], card['x2'], card['y2']
+        cw, ch = x2 - x1, y2 - y1
+        px1 = max(0, x1 + int(cw * 0.02))
+        px2 = min(w_img, x1 + int(cw * 0.18))
+        py1 = max(0, y1 + int(ch * 0.02))
+        py2 = min(h_img, y1 + int(ch * 0.18))
+        if px2 <= px1 or py2 <= py1:
+            return ''
+        patch = screen[py1:py2, px1:px2]
+        hsv = cv2.cvtColor(patch, cv2.COLOR_BGR2HSV)
+        mask = (hsv[:, :, 1] > 90) & (hsv[:, :, 2] > 90)
+        hs = hsv[:, :, 0][mask]
+        if len(hs) < 150:
+            return ''
+        buckets = {
+            '红': int(np.sum((hs <= 8) | (hs >= 165))),
+            '橙': int(np.sum((hs > 8) & (hs <= 28))),
+            '蓝': int(np.sum((hs >= 95) & (hs <= 125))),
+            '紫': int(np.sum((hs >= 126) & (hs < 165))),
+        }
+        best_q, best_cnt = max(buckets.items(), key=lambda kv: kv[1])
+        return best_q if best_cnt >= 150 else ''
+    except Exception:  # noqa: BLE001 - 图像异常不影响选卡
+        return ''
+
+
+def choose_best_commission(
+    cards_info: list[dict], target_mins: int | str = '最高单位金币'
+) -> dict | None:
+    """从新版职业小屋的 4 张随机委托卡里选最优一张（纯函数，便于离线单测）。
+
+    cards_info: [{'idx', 'name', 'mins'(int|None), 'coins'(int|None),
+                  'points'(int|None), 'quality'(str), ...}]
+    target_mins 可传：
+      - '最高单位金币'：按 金币/分钟 最大（同性价比按总金币、品质、顺序）
+      - '最高工分效率'：按 工分/分钟 最大（读不到工分时回退 金币/分钟）
+      - '最高单次金币'：按单次总金币最大
+      - 固定时长（int 分钟数，或 '10分钟'/'45分钟'/'2小时'/'4小时'）：
+        优先匹配目标时长里金币最高者；无精确匹配时选最接近目标时长且单位金币最高者。
+    """
+    if not cards_info:
+        return None
+    if isinstance(target_mins, str):
+        if target_mins in WORK_DURATION_MINUTES:
+            target_mins = WORK_DURATION_MINUTES[target_mins]
+        elif target_mins == '最高单位金币':
+            return max(
+                cards_info,
+                key=lambda c: (
+                    (c.get('coins') or 0) / max(c.get('mins') or 9999, 1),
+                    c.get('coins') or 0,
+                    QUALITY_RANK.get(c.get('quality') or '', 0),
+                    -c.get('idx', 0),
+                ),
+            )
+        elif target_mins == '最高工分效率':
+            has_pts = any((c.get('points') or 0) > 0 for c in cards_info)
+            return max(
+                cards_info,
+                key=lambda c: (
+                    ((c.get('points') or 0) if has_pts else (c.get('coins') or 0))
+                    / max(c.get('mins') or 9999, 1),
+                    (c.get('coins') or 0) / max(c.get('mins') or 9999, 1),
+                    QUALITY_RANK.get(c.get('quality') or '', 0),
+                    -c.get('idx', 0),
+                ),
+            )
+        elif target_mins == '最高单次金币':
+            return max(
+                cards_info,
+                key=lambda c: (
+                    c.get('coins') or 0,
+                    QUALITY_RANK.get(c.get('quality') or '', 0),
+                    -c.get('idx', 0),
+                ),
+            )
+        else:
+            target_mins = 45
+
+    exact = [c for c in cards_info if c.get('mins') == target_mins]
+    if exact:
+        return max(
+            exact,
+            key=lambda c: (
+                c.get('coins') or 0,
+                QUALITY_RANK.get(c.get('quality') or '', 0),
+                -c.get('idx', 0),
+            ),
+        )
+    valid = [c for c in cards_info if c.get('mins')]
+    if not valid:
+        return max(cards_info, key=lambda c: (c.get('coins') or 0, -c.get('idx', 0)))
+    return min(
+        valid,
+        key=lambda c: (
+            abs(c['mins'] - target_mins),
+            -((c.get('coins') or 0) / max(c['mins'], 1)),
+            c.get('idx', 0),
+        ),
+    )
+
+
+def should_refresh_commissions(
+    cards_info: list[dict], strategy: str, refresh_mode: str
+) -> tuple[bool, str]:
+    """根据当前 4 张卡、选卡策略与刷新模式，判断是否应该刷新委托列表。"""
+    if not cards_info or refresh_mode == '关闭':
+        return False, ''
+    fixed_mins = WORK_DURATION_MINUTES.get(strategy)
+    has_exact = (
+        any(c.get('mins') == fixed_mins for c in cards_info)
+        if fixed_mins is not None
+        else True
+    )
+    if refresh_mode == '仅无目标时长':
+        if fixed_mins is not None and not has_exact:
+            return True, f'当前 4 张委托均非 {strategy}'
+        return False, ''
+    if refresh_mode in ('低品质免费刷新', '免费+刷新券刷橙红'):
+        if fixed_mins is not None and not has_exact:
+            return True, f'当前 4 张委托均非 {strategy}'
+        pool = (
+            [c for c in cards_info if c.get('mins') == fixed_mins]
+            if fixed_mins is not None
+            else cards_info
+        )
+        known_q = [c.get('quality') or '' for c in pool if c.get('quality')]
+        if known_q and not any(q in HIGH_QUALITIES for q in known_q):
+            return True, f'当前候选最高仅 {"/".join(sorted(set(known_q)))} 品质（无橙/红）'
+        return False, ''
+    return False, ''
 
 # 雇佣面板"雇佣"按钮定位（按钮在每行右侧 x >= 屏宽一半）
 EMPLOY_ROW_TOL = 90  # 同行文字（名字/主人）与"雇佣"按钮的最大 y 偏差，像素（实测行距约 195）
@@ -158,6 +345,18 @@ def classify_hire_status(row) -> str:
     return 'unknown'
 
 
+def _normalize_hire_query(name: str) -> str:
+    """把配置的雇佣目标名归一化用于子串匹配。
+
+    好友底部轮播常把长昵称/带 emoji 的昵称截断成 '柠檬..' / '柠檬…'，
+    而雇佣排行榜面板里不带省略号（如 '主人: 柠檬'）；去掉尾部省略号再比对，
+    避免像 '柠檬..' 在面板里永远匹配不到。
+    """
+    raw = re.sub(r'\s+', '', name or '').lower()
+    stripped = raw.rstrip('.。…')
+    return stripped if len(stripped) >= 2 else raw
+
+
 def pick_employ_button(items, width, prefer_name: str = ''):
     """从雇佣面板的整屏 OCR 结果里挑要点的"雇佣"按钮。
 
@@ -170,7 +369,7 @@ def pick_employ_button(items, width, prefer_name: str = ''):
     - mode='top'  ：加成都没读出来，回落最上面一个（bonus 为 None）；
     - 没有任何可点按钮 → None（调用方关闭面板直接开工）。
     """
-    prefer = (prefer_name or '').replace(' ', '').lower()
+    prefer = _normalize_hire_query(prefer_name)
     exact, fuzzy, name_hits = [], [], []
     for text, x, y, score in items:
         t = text.replace(' ', '')
@@ -178,10 +377,10 @@ def pick_employ_button(items, width, prefer_name: str = ''):
             continue
         if prefer and x < width / 2 and prefer in t.lower():
             name_hits.append((x, y))
-        if x < width / 2 or '雇佣' not in t:
+        if x < width * 0.72 or '雇佣' not in t:
             continue
-        if '被雇佣' in t or '雇佣中' in t:
-            continue  # "被雇佣中"状态标签，不是雇佣按钮
+        if '被雇佣' in t or '雇佣中' in t or '雇佣+' in t or '雇佣＋' in t:
+            continue  # "被雇佣中"状态标签与底层委托面板的"雇佣+"入口，均不是雇佣行按钮
         (exact if t == '雇佣' else fuzzy).append((x, y, score))
     buttons = exact or fuzzy
     if not buttons:
@@ -247,6 +446,10 @@ class WorkScenario(DeviceScenario):
             raise ValueError(
                 f'config.yaml 中 work.duration 配置无效: {self.duration!r}，'
                 f'可选: {"/".join(DURATION_BOXES)}')
+        self.refresh_mode = str(
+            getattr(self.cfg.work, 'refresh_mode', '仅无目标时长') or '仅无目标时长')
+        if self.refresh_mode not in WORK_REFRESH_MODES:
+            self.refresh_mode = '仅无目标时长'
         self.times_per_day = self.cfg.work.times_per_day
         # employ_scroll_limit 保留配置兼容（旧流程下滑找雇佣按钮已移除，
         # 当前页没有雇佣按钮时直接关闭面板开工），runner 仍会赋值
@@ -267,6 +470,8 @@ class WorkScenario(DeviceScenario):
         self.hire_daily_hours = float(getattr(self.cfg.work, 'hire_daily_hours', 4) or 0)
         # 本轮实际雇到的人（配额记账用；空 = 这次没雇，或雇的是面板自动挑的人）
         self._hired_name = ''
+        # 本轮实际选中的委托时长文案（新版随机委托可能没有目标时长，结算与配额按实际值记）
+        self._actual_duration = self.duration
         log(f'打工地点: {self.location}，打工时长: {self.duration}，每天打工次数: '
             f'{self.times_per_day if self.times_per_day else "不限"}'
             + (f'，优先雇佣: {self.hire_name}（先顺路去他家雇，CD 没好就直接打工）'
@@ -307,44 +512,68 @@ class WorkScenario(DeviceScenario):
                 return finished
             raise
 
-    def select_place(self) -> None:
-        """确认当前面板是不是配置的打工地点：是就直接用，不是才 back 重置再选。
+    def _in_v2_work_panel(self, source=None) -> bool:
+        """是否已在新版职业小屋委托面板内（左上角有「委托小手册」按钮）。"""
+        if source is None:
+            source = self.dev.hierarchy()
+        return bool(
+            self.dev.find_xpath('//*[@content-desc="委托小手册"]', source)
+            or self.dev.find_xpath('//*[@content-desc="开始打工"]', source)
+        )
 
-        进小镇后游戏默认停在上次工作的打工面板，但面板有 1~2 秒加载过渡
-        （刚进时力量/智力/魅力还没渲染出来，OCR 判不出地点名）：先等面板
-        稳定再 OCR 确认，是配置的地点就直接返回，省掉 back 重置 -> OCR 找地点
-        -> 点击的流程；不是才走 back 重置重选（重试时回主页面重新进小镇）。
-        点击后要等打工面板（选择框）出现才算进入。
+    def select_place(self) -> None:
+        """进入配置的打工地点面板（兼容新版职业小镇地图直选与旧版默认面板回退）。
+
+        新版（outdoor v2）：点「职业小镇」或好友家「hire」后直接落在「宠物职业小镇」地图，
+        直接按 career_1..8（或 OCR 地点名）点进目标建筑，省掉旧版 back 重置。
+        若当前已在目标建筑面板内则直接使用；在错误建筑面板内则 back 回小镇地图重选。
         """
-        for _wait in range(1, 4):
-            time.sleep(CLICK_INTERVAL)
-            if self.is_correct_place_panel():
-                log(f'当前面板已是打工地点 {self.location}，直接使用')
-                return
+        source = self.dev.hierarchy()
+        if not self.see('town_map', None, source):
+            for _wait in range(1, 3):
+                if self.is_correct_place_panel():
+                    log(f'当前面板已是打工地点 {self.location}，直接使用')
+                    return
+                time.sleep(CLICK_INTERVAL)
+        loc_norm = self.location.replace(' ', '')
+        career_desc = TOWN_CAREER_DESCS.get(loc_norm)
         for attempt in range(1, WORK_PLACE_ATTEMPTS + 1):
             if attempt > 1:
-                # 回主页面重新进小镇（干净状态），再走 back 重置
+                # 回主页面重新进小镇（干净状态）
                 self.ensure_main_page()
                 finished = self.goto_town()
                 if finished:
                     raise RuntimeError(f'重新进入小镇时检测到进行中状态: {finished}')
-            if not self.go_back(source=self.dev.hierarchy()):
-                raise RuntimeError('未找到 back 按钮，无法重置打工地点')
-            time.sleep(CLICK_INTERVAL)
-            results = ocr_fullscreen(self.screen())
-            hit = find_text(results, self.location)
-            if not hit:
-                log(f'未识别到打工地点 {self.location}，回主页面重试 ({attempt}/{WORK_PLACE_ATTEMPTS})')
-                continue
-            log(f'OCR 找到打工地点 {self.location} '
-                f'({hit[0]}, {hit[1]}, score={hit[2]:.2f})')
-            self.click(hit[0], hit[1])
-            # 等打工面板出现：选择框在 + OCR 确认地点名是配置的打工地点（确认 3 次即可）
+            source = self.dev.hierarchy()
+            # 不在小镇地图时（例如旧版自动停在别的建筑面板里）先 back 退回小镇地图
+            if not self.see('town_map', None, source):
+                if not self.go_back(source=source):
+                    raise RuntimeError('未找到 back 按钮，无法重置打工地点')
+                time.sleep(CLICK_INTERVAL)
+                source = self.dev.hierarchy()
+            clicked = False
+            if career_desc:
+                hit_xy = self.dev.find_xpath(f'//*[@content-desc="{career_desc}"]', source)
+                if hit_xy:
+                    log(f'小镇地图定位到 {self.location} ({career_desc}) {hit_xy}')
+                    self.click(hit_xy[0], hit_xy[1])
+                    clicked = True
+            if not clicked:
+                results = ocr_fullscreen(self.screen())
+                hit = find_text(results, self.location)
+                if not hit:
+                    log(f'未识别到打工地点 {self.location}，回主页面重试 ({attempt}/{WORK_PLACE_ATTEMPTS})')
+                    continue
+                log(f'OCR 找到打工地点 {self.location} '
+                    f'({hit[0]}, {hit[1]}, score={hit[2]:.2f})')
+                self.click(hit[0], hit[1])
+            # 等打工面板出现：新版委托面板或旧版选择框 + OCR 确认地点名
             entered = False
             for _wait in range(1, 4):
                 time.sleep(CLICK_INTERVAL)
-                # select_box_1 由容器推导：容器 cache 后秒回，不重复 dump
-                if self.see('select_box_1') and self.is_correct_place_panel():
+                cur_src = self.dev.hierarchy()
+                if (self._in_v2_work_panel(cur_src) or self.see('select_box_1', None, cur_src)) \
+                        and self.is_correct_place_panel():
                     entered = True
                     break
             if entered:
@@ -353,10 +582,32 @@ class WorkScenario(DeviceScenario):
         raise RuntimeError(f'多次未能进入打工地点面板: {self.location}')
 
     def panel_location(self, screen=None) -> str | None:
-        """确认工作面板已打开，再读属性条下方中央的地点标签。"""
+        """确认工作面板已打开，再读地点标签（兼容新版委托面板顶牌与旧版属性条下标签）。"""
         if screen is None:
             screen = self.screen()
         results = [row for row in ocr_fullscreen(screen) if row[3] >= OCR_MIN_SCORE]
+        # ① 新版职业小屋委托面板：页面含「工作委托」/「开始打工」/「纪念卡」，
+        #    建筑名在最顶部中央招牌（如云朵梦舍 / 风铃旅社，y < 0.22h 且居中）
+        has_v2 = bool(
+            find_text(results, '工作委托')
+            or find_text(results, '开始打工')
+            or find_text(results, '纪念卡')
+        )
+        if has_v2:
+            h, w = screen.shape[:2]
+            cx = w / 2
+            top_hits = []
+            for text, x, y, score in results:
+                t = text.replace(' ', '')
+                if y <= h * 0.22 and abs(x - cx) <= w * 0.25:
+                    if t in TOWN_CAREER_DESCS:
+                        return t
+                    if sum('\u4e00' <= ch <= '\u9fff' for ch in t) >= 2:
+                        top_hits.append((y, abs(x - cx), t))
+            if top_hits:
+                top_hits.sort()
+                return top_hits[0][2]
+        # ② 旧版工作面板：属性条下方中央的地点标签
         # 地图上也有地点名；必须看到同帧的工作面板，不能依赖已缓存的选择框坐标。
         # 体力/清洁不足会替换开始按钮，此时仍可用工作详情确认面板，交给后续护理。
         has_start = find_text(results, '去打工')
@@ -373,24 +624,220 @@ class WorkScenario(DeviceScenario):
             return False
         return loc == self.location.replace(' ', '')
 
+    @staticmethod
+    def _v2_job_cards(source) -> list[dict]:
+        """提取新版职业小屋 2×2 委托卡按钮（带岗位名 content-desc），按从上到下、从左到右排序。"""
+        if source is None:
+            return []
+        root = getattr(source, 'root', None)
+        if root is None:
+            return []
+        cards: list[dict] = []
+        for node in root.iter():
+            desc = (node.get('content-desc') or '').strip()
+            if not desc or desc in _V2_NON_JOB_DESCS:
+                continue
+            if desc.startswith(('pet_outdoor_', '纪念卡', '伙伴 ', 'career_', 'outdoor_v2_')):
+                continue
+            bm = re.match(r'\[(\d+),(\d+)\]\[(\d+),(\d+)\]', node.get('bounds') or '')
+            if not bm:
+                continue
+            x1, y1, x2, y2 = (int(bm.group(i)) for i in (1, 2, 3, 4))
+            # 2×2 委托卡片区在屏幕中段（实测 1080×2412: y∈[838,1737], 宽 448, 高 433）
+            if y1 < 750 or y2 > 1850 or (x2 - x1) < 250 or (y2 - y1) < 250:
+                continue
+            cards.append({
+                'name': desc,
+                'cx': (x1 + x2) // 2,
+                'cy': (y1 + y2) // 2,
+                'x1': x1, 'y1': y1, 'x2': x2, 'y2': y2,
+            })
+        cards.sort(key=lambda c: (c['y1'] // 150, c['x1']))
+        return cards
+
+    def _read_v2_job_bottom(self, screen=None) -> tuple[int | None, int | None, int | None]:
+        """读新版委托面板底部详情栏的 (时长分钟数, 预计金币, 预计工分)。"""
+        if screen is None:
+            screen = self.screen()
+        h, w = screen.shape[:2]
+        bot = screen[int(h * 0.78):]
+        rows = ocr_texts(bot)
+        mins: int | None = None
+        reward_nums: list[tuple[int, int]] = []  # (x, value)
+        for text, x, y, _s in sorted(rows, key=lambda r: (r[2], r[1])):
+            flat = text.replace(' ', '')
+            if mins is None:
+                m = _V2_WORK_MIN_RE.search(flat)
+                if m:
+                    v = int(m.group(1))
+                    if 5 <= v <= 480:
+                        mins = v
+                else:
+                    mh = _V2_WORK_HOUR_RE.search(flat)
+                    if mh:
+                        v = int(float(mh.group(1)) * 60)
+                        if 5 <= v <= 480:
+                            mins = v
+            # 底部「获得」区左侧第一个图标是金币（+414 / +2110），第二个是工分（+41 / +156）
+            if y >= bot.shape[0] * 0.5 and x <= w * 0.55:
+                mp = _V2_REWARD_PLUS_RE.search(flat)
+                if mp:
+                    reward_nums.append((x, int(mp.group(1))))
+        reward_nums.sort(key=lambda r: r[0])
+        coins = reward_nums[0][1] if reward_nums else None
+        points = reward_nums[1][1] if len(reward_nums) >= 2 else None
+        return mins, coins, points
+
+    def _scan_v2_commissions(self, source=None) -> tuple[list[dict], int]:
+        """依次读取 4 张委托卡的时长、金币、工分与品质，返回 (cards_info, 当前选中的 idx)。"""
+        if source is None:
+            source = self.dev.hierarchy()
+        cards = self._v2_job_cards(source)
+        info: list[dict] = []
+        selected_idx = 0
+        first_screen = self.screen() if cards else None
+        for idx, card in enumerate(cards):
+            if idx > 0:
+                self.click(card['cx'], card['cy'])
+                time.sleep(0.7)
+                selected_idx = idx
+                cur_screen = self.screen()
+            else:
+                cur_screen = first_screen
+            mins, coins, points = self._read_v2_job_bottom(cur_screen)
+            quality = classify_card_quality(first_screen, card)
+            info.append({
+                **card,
+                'idx': idx,
+                'mins': mins,
+                'coins': coins,
+                'points': points,
+                'quality': quality,
+            })
+        return info, selected_idx
+
+    def _find_v2_ticket_refresh_btn(self, source=None) -> tuple[int, int] | None:
+        """找背包刷新券的刷新按钮（绝不点「购买刷新券」）。"""
+        if source is None:
+            source = self.dev.hierarchy()
+        root = getattr(source, 'root', None)
+        if root is None:
+            return None
+        for node in root.iter():
+            desc = (node.get('content-desc') or '').strip()
+            if not desc or '购买' in desc or '免费' in desc:
+                continue
+            if '刷新' not in desc:
+                continue
+            bm = re.match(r'\[(\d+),(\d+)\]\[(\d+),(\d+)\]', node.get('bounds') or '')
+            if not bm:
+                continue
+            x1, y1, x2, y2 = (int(bm.group(i)) for i in (1, 2, 3, 4))
+            return (x1 + x2) // 2, (y1 + y2) // 2
+        return None
+
+    def _try_v2_refresh(self, allow_ticket: bool, reason: str) -> bool:
+        """执行一次新版委托列表刷新（优先今日免费，可选背包刷新券，绝不碰购买弹窗）。"""
+        free_hit = self.see('work_free_refresh')
+        if free_hit:
+            log(f'{reason}，使用「今日免费刷新一次」')
+            self.click(free_hit[0], free_hit[1])
+            time.sleep(1.5)
+            return True
+        if not allow_ticket:
+            return False
+        src = self.dev.hierarchy()
+        btn = self._find_v2_ticket_refresh_btn(src)
+        if not btn:
+            return False
+        log(f'{reason}，使用背包刷新券 ({btn[0]}, {btn[1]})')
+        self.click(btn[0], btn[1])
+        time.sleep(1.3)
+        # 安全护栏：万一点开了道具商城/购买弹窗，立即关闭绝不花钻
+        check_src = self.dev.hierarchy()
+        if check_src is not None and (
+            self.see('prop_purchase_close', None, check_src)
+            or any(
+                '支付' in (n.get('content-desc') or '')
+                for n in getattr(check_src, 'root', []) or []
+            )
+        ):
+            log('委托刷新: 检测到购买弹窗，立即关闭绝不消费')
+            self.go_back()
+            time.sleep(0.8)
+            return False
+        return True
+
+    def _select_job_v2(self, open_employ: bool = True, source=None) -> None:
+        """新版职业小屋选委托：扫描 4 张随机委托，按配置策略（最高单位金币/工分/单次或固定时长）挑最优。"""
+        info, selected_idx = self._scan_v2_commissions(source)
+        if not info:
+            # 读不到卡片节点时直接沿用默认已选中的第一张
+            mins, coins, _pts = self._read_v2_job_bottom()
+            self._actual_duration = _minutes_to_duration_label(mins) if mins else (
+                self.duration if self.duration in WORK_DURATION_MINUTES else '45分钟'
+            )
+            set_current_work_duration(self._actual_duration)
+            log(f'委托选卡（默认首卡）: 时长 {self._actual_duration}'
+                + (f'，金币+{coins}' if coins else ''))
+        else:
+            allow_ticket = self.refresh_mode == '免费+刷新券刷橙红'
+            max_refreshes = (1 + V2_TICKET_REFRESH_MAX) if allow_ticket else 1
+            for _ in range(max_refreshes):
+                need_refresh, reason = should_refresh_commissions(
+                    info, self.duration, self.refresh_mode)
+                if not need_refresh:
+                    break
+                if not self._try_v2_refresh(allow_ticket=allow_ticket, reason=reason):
+                    break
+                info, selected_idx = self._scan_v2_commissions()
+            best = choose_best_commission(info, self.duration)
+            assert best is not None
+            if best['idx'] != selected_idx:
+                self.click(best['cx'], best['cy'])
+                time.sleep(0.7)
+            actual_mins = best.get('mins')
+            self._actual_duration = (
+                _minutes_to_duration_label(actual_mins) if actual_mins else (
+                    self.duration if self.duration in WORK_DURATION_MINUTES else '45分钟'
+                )
+            )
+            set_current_work_duration(self._actual_duration)
+            summary = ' / '.join(
+                f"{c.get('quality') or ''}{c['name']}"
+                f"({c['mins'] or '?'}分/{c['coins'] or '?'}金"
+                + (f"/{c['points']}工分" if c.get('points') else '') + ')'
+                for c in info
+            )
+            log(f'委托清单: {summary}')
+            rate = (
+                f", {(best['coins'] / actual_mins):.2f}金/分"
+                if best.get('coins') and actual_mins
+                else ''
+            )
+            log(f"选定委托[{self.duration}]: 「{best.get('quality') or ''}{best['name']}」"
+                f"({self._actual_duration}"
+                + (f", 金币+{best['coins']}" if best.get('coins') else '')
+                + (f", 工分+{best['points']}" if best.get('points') else '')
+                + f'{rate})')
+
+        if not open_employ:
+            return
+        cur_src = self.dev.hierarchy()
+        if self.see('work_partner', None, cur_src):
+            log('当前委托已附带雇佣伙伴，跳过打开雇佣面板')
+            return
+        self._open_employ_panel(cur_src)
+
     def select_job(self, open_employ: bool = True) -> None:
-        """先把第一框拖到第三框归位（两次），按配置 work.duration 点对应工作选择框
-        （10分钟/45分钟/2小时 -> select_box_1/2/3），再点 work_outworker 进雇佣界面。
-
-        **`open_employ=False` 时只选时长、不进雇佣面板**：走"好友家 hire"路径时人已经雇
-        好了，面板里的"雇佣好友"按钮会被"已雇佣"顶掉/消失，再点必然找不到 —— 实测报
-        「未找到雇佣好友按钮」→ 主任务失败 → 重启恢复也救不回来 → 告警退出（用户实报）。
-
-        轮播有 4 个（打工）/7 个（学园）选择框、xpath 只认可见 3 个，
-        必须归位到第一页再选，否则可能选到绝对第几个不是第 2 个；
-        拖动已提速（duration 0.3，约 2.3s/次），选择框槽位固定（cache 命中秒回）。
-        """
-        # select_box_N 由容器推导（容器 cache 后秒回）；work_outworker 首次未缓存时
-        # 抓一次控件树快照，与容器推导共用，总共只 dump 一次
-        source = None if locate_cached('work_outworker') else self.dev.hierarchy()
+        """选工作委托并打开雇佣面板：新版走 2×2 委托卡品质/时长优选，旧版走三栏轮播。"""
+        source = self.dev.hierarchy()
+        if self._in_v2_work_panel(source):
+            self._select_job_v2(open_employ=open_employ, source=source)
+            return
+        # 旧版三栏轮播回退
         self.reset_select_boxes(source=source)
-        # 打工开始时把本次打工时长（work.duration）持久化到 work_progress.json，
-        # 结算时按它累计打工时长（10分钟/45分钟/2小时）
+        self._actual_duration = self.duration
         set_current_work_duration(self.duration)
         box = DURATION_BOXES[self.duration]
         hit = self.see(box, source=source)
@@ -477,9 +924,10 @@ class WorkScenario(DeviceScenario):
             deferred = self.defer_busy_end(
                 'work_in', 'work_end', self._count_work_and_hire,
                 '雇佣打工', encourage=True)
-            self.ensure_main_page()
             if deferred:
-                self.apply_session_items('work')
+                on_v2 = bool(self.see('prop_v2_help'))
+                self.apply_session_items('work', on_active_sheet=on_v2)
+            self.ensure_main_page()
             return True
         self.wait_work_end()
         today, done, history = load_progress(PROGRESS_FILE)
@@ -504,7 +952,7 @@ class WorkScenario(DeviceScenario):
         name, limit = self._hired_name, self.hire_daily_hours
         if not name or limit <= 0:
             return
-        total = add_hire(name, duration_minutes(self.duration), log)
+        total = add_hire(name, duration_minutes(self._actual_duration or self.duration), log)
         if total >= limit * 60:
             log(f'{name} 今天已被雇到 {total} 分钟（上限 {limit:g} 小时），'
                 f'接下来不再雇他，改走面板挑别人')
@@ -571,34 +1019,49 @@ class WorkScenario(DeviceScenario):
     def employ_rows(self):
         """读当前雇佣面板的所有行（整屏 OCR + 控件树头像/按钮坐标）。
 
-        返回 (rows, items)；rows 见 parse_employ_rows。控件树 dump 较慢（1~4s），
-        只在需要识别状态时调用（hire_wait 开启且配了 hire_name 才走这条路）；
-        头像与按钮共用同一次 dump。
+        兼容旧版（头像有 content-desc="访问宠物主页"）与新版（弹窗去掉了头像 desc，
+        改由 OCR "主人"行推导每行坐标，且过滤掉底层委托面板 x<0.72w 的「雇佣+」按钮）。
         """
         screen = self.screen()
+        width = screen.shape[1]
         items = ocr_fullscreen(screen)
         source = self.dev.hierarchy()
         avatars = self.dev.find_xpath_all(LOCATORS['employ_avatar']['xpath'][0], source)
-        buttons = self.dev.find_xpath_all(LOCATORS['employ']['xpath'][0], source)
-        return parse_employ_rows(items, avatars, buttons, screen.shape[1]), items
+        raw_buttons = self.dev.find_xpath_all(LOCATORS['employ']['xpath'][0], source)
+        # 雇佣弹窗里每行的「雇佣」按钮靠最右侧（x >= 0.72w），过滤底层委托面板的「雇佣+」
+        buttons = [b for b in raw_buttons if b[0] >= int(width * 0.72)]
+        if not avatars:
+            # 新版雇佣弹窗不再暴露「访问宠物主页」节点：用「主人」行 y 坐标聚类生成行锚点
+            ax = int(width * 0.2)
+            ys: list[int] = []
+            for text, x, y, score in sorted(items, key=lambda m: m[2]):
+                if score >= OCR_MIN_SCORE and x < int(width * 0.6) and y > 960 \
+                        and text.strip().startswith('主人'):
+                    if not ys or abs(y - ys[-1]) > EMPLOY_ROW_TOL:
+                        ys.append(y)
+            avatars = [(ax, y) for y in ys]
+        return parse_employ_rows(items, avatars, buttons, width), items
 
     def _find_employ_row(self, name: str):
         """在雇佣面板里找目标好友所在行（列表懒加载，必要时向下滚动）。
 
-        匹配宠物名或主人名（去空格后部分匹配，同 work.hire_name 语义）。
+        匹配宠物名或主人名（去空格及尾部省略号后部分匹配，同 work.hire_name 语义）。
         返回 (row, kind)：kind='free'/'tired'/'busy'/'unknown'；找不到返回 (None, None)。
+        同时把本次滚动次数记在 self._employ_scrolls，供回落收益最高时滚回顶部。
         """
-        target_name = re.sub(r'\s+', '', name or '')
+        target_name = _normalize_hire_query(name)
+        self._employ_scrolls = 0
         for attempt in range(1, HIRE_FIND_SCROLLS + 1):
             rows, _items = self.employ_rows()
             for row in rows:
-                hay = re.sub(r'\s+', '', f"{row['name']}{row['owner']}{row['text']}")
+                hay = re.sub(r'\s+', '', f"{row['name']}{row['owner']}{row['text']}").lower()
                 if target_name and target_name in hay:
                     return row, classify_hire_status(row)
             if attempt < HIRE_FIND_SCROLLS:
                 log(f'雇佣面板本屏没有「{name}」，向下滚动查找 ({attempt}/{HIRE_FIND_SCROLLS})')
                 w, h = self.dev.window_size()
                 self.dev.swipe(w // 2, int(h * 0.82), w // 2, int(h * 0.42), duration=0.4)
+                self._employ_scrolls += 1
                 time.sleep(CLICK_INTERVAL)
         return None, None
 
@@ -646,13 +1109,17 @@ class WorkScenario(DeviceScenario):
         return out
 
     def _friend_busy_until(self, row) -> datetime:
-        """点头像进好友主页读忙碌剩余时间，返回空闲时间点（成功后退回雇佣面板）。
+        """读好友忙碌剩余时间，返回空闲时间点。
 
-        读不到剩余时间按 HIRE_WAIT_FALLBACK_SECONDS 兜底复测（不猜时间、不干等）。
+        旧版点头像直接进好友主页读 hire 倒计时；新版雇佣弹窗点头像不再跳转主页，
+        识别到未跳转时改走兜底间隔复测（不误关当前流程）。
         """
-        log(f'「{self.hire_name}」{row["status"] or "忙碌中"}，点头像进主页读剩余时间')
+        log(f'「{self.hire_name}」{row["status"] or "忙碌中"}，尝试进主页读剩余时间')
         self.click(row['x'], row['y'])
         time.sleep(HIRE_HOME_WAIT)
+        if self._employ_panel_open():
+            log(f'新版雇佣弹窗点头像不跳转好友主页，{HIRE_WAIT_FALLBACK_SECONDS} 秒后复测')
+            return datetime.now() + timedelta(seconds=HIRE_WAIT_FALLBACK_SECONDS)
         secs = self.read_friend_busy_seconds()
         # 退回雇佣面板（实测 back 一次即回面板，面板仍在原滚动位置附近）
         self.go_back()
@@ -730,9 +1197,19 @@ class WorkScenario(DeviceScenario):
             else:
                 log(f'雇佣面板里没找到「{self.hire_name}」，回落收益最高的人')
             break
+        # 若查找目标时已向下滚过列表，当前屏底部全是"很累/出门中"且无雇佣按钮；
+        # 必须回到列表顶部再选收益最高的人。
+        # 注意：新版雇佣弹窗是底部抽屉，下拉手势到顶后会把整个弹窗拖关掉（2026-12 真机实测踩坑），
+        # 因此改为显式关闭再重开雇佣面板——100% 回到首屏顶部且绝不误关弹窗。
+        scrolls = getattr(self, '_employ_scrolls', 0)
+        if scrolls > 0:
+            log(f'雇佣列表已下拉 {scrolls} 次，重开雇佣面板回到顶部再选收益最高的人')
+            self._close_employ_panel()
+            self._open_employ_panel()
         # 回落选人只要整屏 OCR（不必再 dump 控件树）
-        items = ocr_fullscreen(self.screen())
-        picked = pick_employ_button(items, self.screen().shape[1], '')
+        screen = self.screen()
+        items = ocr_fullscreen(screen)
+        picked = pick_employ_button(items, screen.shape[1], '')
         if not picked:
             log('未找到雇佣按钮，直接关闭雇佣页面')
             self._close_employ_panel()
@@ -755,21 +1232,29 @@ class WorkScenario(DeviceScenario):
             return True
 
     def _close_employ_panel(self, max_tries: int = 3) -> None:
-        """点工作面板顶部"智力"坐标关闭雇佣面板（面板是弹层，点面板外即关闭）。
-
-        雇佣面板打开时工作面板顶部的"力量/智力/魅力"仍在屏幕上方（面板外），
-        整屏 OCR 出"智力"坐标点击即关闭弹层（实测有效，比 × 按钮更稳）；
-        关闭后用 OCR 标题确认已关，没关就重试。
-        """
+        """关闭雇佣面板：新版点右上角 ×（content-desc="关闭"），旧版回退点顶部"智力"坐标。"""
         for attempt in range(1, max_tries + 1):
+            close = self.see('employ_close')
+            if close:
+                log(f'点击关闭按钮关闭雇佣页面 ({close[0]}, {close[1]})，尝试 {attempt}/{max_tries}')
+                self.click(close[0], close[1])
+                time.sleep(CLICK_INTERVAL)
+                if not self._employ_panel_open():
+                    log('雇佣页面已关闭')
+                    return
+                continue
             results = ocr_fullscreen(self.screen())
             hit = find_text(results, '智力')
-            if not hit:
-                log(f'未找到"智力"坐标，尝试 {attempt}/{max_tries}')
+            if hit:
+                log(f'点击"智力"关闭雇佣页面 ({hit[0]}, {hit[1]})，尝试 {attempt}/{max_tries}')
+                self.click(hit[0], hit[1])
                 time.sleep(CLICK_INTERVAL)
+                if not self._employ_panel_open():
+                    log('雇佣页面已关闭')
+                    return
                 continue
-            log(f'点击"智力"关闭雇佣页面 ({hit[0]}, {hit[1]})，尝试 {attempt}/{max_tries}')
-            self.click(hit[0], hit[1])
+            log(f'未找到关闭按钮或"智力"坐标，尝试返回键 ({attempt}/{max_tries})')
+            self.go_back()
             time.sleep(CLICK_INTERVAL)
             if not self._employ_panel_open():
                 log('雇佣页面已关闭')
@@ -808,26 +1293,28 @@ class WorkScenario(DeviceScenario):
             log('未找到 back 按钮')
 
     def _has_work_start(self) -> bool:
-        """工作面板是否有"去打工"按钮：整屏 OCR（约 0.5s），比 dump 控件树快。"""
-        return find_text(ocr_fullscreen(self.screen()), '去打工') is not None
+        """工作面板是否有"开始打工"/"去打工"按钮：整屏 OCR（约 0.5s），比 dump 控件树快。"""
+        results = ocr_fullscreen(self.screen())
+        return bool(find_text(results, '开始打工') or find_text(results, '去打工'))
 
     def _start_work(self) -> None:
-        """点"去打工"开始工作，OCR 确认已开始（正在打工）或按钮消失。
-
-        OCR 约 0.5s/次，替代原 click_until_gone_or_see 每轮 3 次控件树 dump（十几秒）。
-        """
+        """点"开始打工"/"去打工"开始工作，确认已开始（打工中/工作中/正在打工）或按钮消失。"""
         clicked = False
         for attempt in range(1, 4):
-            # 点"去打工"可能触发"体力/清洁不足"弹窗（u2 层，OCR 看不到）：
-            # 每轮同时检测，命中回主页面护理一次并抛 StatBlocked（调度器重试当前任务）
-            self.handle_low_stat_dialog()
-            results = ocr_fullscreen(self.screen())
-            if find_text(results, '正在打工'):
+            # 点"开始打工"前先检体力/清洁不足（新版按钮直接变「体力不足」/「清洁不足」，
+            # 旧版为弹窗）：命中回主页面按配置护理一次并抛 StatBlocked 重试
+            source = self.dev.hierarchy()
+            self.handle_low_stat_dialog(source)
+            if self.see('work_in', None, source):
                 log('开始工作: 已出现 work_in')
                 return
-            target = find_text(results, '去打工')
+            results = ocr_fullscreen(self.screen())
+            if find_text(results, '正在打工') or find_text(results, '工作中') or find_text(results, '打工中'):
+                log('开始工作: 已出现 work_in')
+                return
+            target = find_text(results, '开始打工') or find_text(results, '去打工')
             if target:
-                log(f'开始工作: 点击"去打工" ({target[0]}, {target[1]})')
+                log(f'开始工作: 点击开始按钮 ({target[0]}, {target[1]})')
                 self.click(target[0], target[1])
                 clicked = True
                 time.sleep(CLICK_INTERVAL)
@@ -910,6 +1397,10 @@ class WorkScenario(DeviceScenario):
             self.hire_friend()
             # work_start 没出现时，先处理"去照顾一下"弹窗（护理 + back 回工作面板）
             if not self._has_work_start():
+                # 新版体力/清洁不足会把底部按钮直接变成「体力不足」/「清洁不足」，
+                # 先走 handle_low_stat_dialog（按配置护理方式回主页护理并重试），
+                # 旧版「去照顾一下」弹窗再回落 _recover_work_start
+                self.handle_low_stat_dialog()
                 self._recover_work_start()
             # work_start 仍未出现（面板没加载出来/被关闭等）：重进打工地点再选一次，
             # 避免白等 3 次后直接重启设备；仍失败才交给上层重启恢复
@@ -926,10 +1417,11 @@ class WorkScenario(DeviceScenario):
                 deferred = self.defer_busy_end(
                     'work_in', 'work_end',
                     lambda: count_cross('work'), '打工', encourage=True)
-                self.ensure_main_page()
                 if deferred:
-                    # 打工已经在跑：用 1 个道具提升这次表现（items.*，失败只记日志）
-                    self.apply_session_items('work')
+                    # 打工已经在跑：趁还停在新版进行中卡片页顺手用 1 个道具
+                    on_v2 = bool(self.see('prop_v2_help'))
+                    self.apply_session_items('work', on_active_sheet=on_v2)
+                self.ensure_main_page()
                 return True
             self.wait_work_end()
             done += 1

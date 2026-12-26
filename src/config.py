@@ -110,9 +110,17 @@ class SchoolConfig:
 class WorkConfig:
     # 打工地点（OCR 文字匹配），如：风铃旅社 / 星尘魔法塔 / 彩虹画室
     location: str = "风铃旅社"
-    # 打工时长选择：10分钟（select_box_1）/ 45分钟（select_box_2）/ 2小时（select_box_3），
-    # 打工与雇佣好友共用
+    # 打工选卡策略 / 时长偏好（打工与雇佣好友共用）：
+    #   智能策略：最高单位金币（按 金币/分钟 挑性价比最高）/ 最高工分效率（按 工分/分钟）/
+    #             最高单次金币（挑总金币最高大单）
+    #   固定偏好：10分钟 / 45分钟 / 2小时 / 4小时（新版随机委托无目标时长时按最接近兜底）
     duration: str = "45分钟"
+    # 新版工作委托刷新策略：
+    #   仅无目标时长     = 固定时长在 4 张卡里没命中时用掉每日免费刷新（默认，兼容旧行为）
+    #   低品质免费刷新   = 4 张卡全蓝/紫（或无目标时长）时用掉每日免费刷新，绝不碰刷新券
+    #   免费+刷新券刷橙红 = 先用每日免费刷新，仍无橙/红卡时可用背包刷新券（单轮最多 3 张，绝不花钻买）
+    #   关闭            = 不刷新委托
+    refresh_mode: str = "仅无目标时长"
     # 每天打工次数上限，0 为不限
     times_per_day: int = 0
     # 已不再使用：旧流程"下滑找雇佣按钮"已移除（当前页没有雇佣按钮时直接关闭面板开工），
@@ -309,6 +317,12 @@ class ItemsConfig:
     study_per_day: int = 1
     # 每天打工最多用几个（-1 = 用完）
     work_per_day: int = 1
+    # 晨光沙漏自动加速（独立于高钙奶/咖啡总开关：沙漏免费随时间自动恢复充能、上限 100，
+    # 且加速不计入每日 8 小时疲劳累计时长）
+    hourglass_enabled: bool = False
+    # 沙漏保留下限（0..100）：当前库存高于该值时，在学习/打工开始后自动消耗超出部分加速
+    # （如设 80，满 100 时消耗 20 次 -20 分钟防溢出浪费；设 0 = 尽量用完）
+    hourglass_threshold: int = 80
 
 
 @dataclass
@@ -403,11 +417,10 @@ class EmployedConfig:
     time_range: str = "19:31-23:59"
     # 被雇佣检查间隔（秒）：距上次检查至少间隔这么久才再次出门检查
     interval_seconds: int = 60
-    # 被雇佣后处理：等到25/75（分成比例到 雇佣者<=25% 被雇佣者>=75% 才召回，收益最高）/
-    # 等到25/75（小于45min）（同左，但面板剩余时间 >45 分钟立即召回，<=45 分钟继续等到25/75）/
-    # 立刻召回（进被雇佣面板直接点"现在召回"）/
-    # 让利雇主（不召回）（小号工具人：主动不召回，宠物留在雇主那儿继续打工、收益归雇主方）
-    action: str = "等到25/75（小于45min）"
+    # 被雇佣后处理：新版雇佣规则已取消 25/75 分摊（双方均享最高金币加成，不再按召回进度分摊），
+    # 推荐按需求二选一：立刻召回（把宠物叫回来继续自己的安排）/ 让利雇主（不召回）（小号工具人）；
+    # 等到25/75 / 等到25/75（小于45min）仅保留兼容旧配置。
+    action: str = "立刻召回"
 
 
 @dataclass
@@ -600,7 +613,8 @@ def load_config(config_path: str | Path | None = None) -> Config:
         gui=GuiConfig(**{k: v for k, v in (raw.get("gui", {}) or {}).items()
                          if k in GuiConfig.__dataclass_fields__}),
         school=SchoolConfig(**raw.get("school", {})),
-        work=WorkConfig(**raw.get("work", {})),
+        work=WorkConfig(**{k: v for k, v in (raw.get("work", {}) or {}).items()
+                           if k in WorkConfig.__dataclass_fields__}),
         schedule=ScheduleConfig(**raw.get("schedule", {})),
         adventure=AdventureConfig(**raw.get("adventure", {})),
         care=CareConfig(**raw.get("care", {})),

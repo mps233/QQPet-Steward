@@ -402,6 +402,14 @@ def _open_career_tree_legacy(scen, w: int, h: int, log=None) -> bool:
     town = town or (int(0.787 * w), int(0.513 * h))
     scen.click(town[0], town[1])
     time.sleep(1.8)
+    # 新版宠物职业小镇地图右上角「职业树」按钮带原生 content-desc
+    tree_btn = scen.dev.find_xpath('//*[@content-desc="职业树"]')
+    if tree_btn:
+        scen.click(tree_btn[0], tree_btn[1])
+        time.sleep(2.0)
+        if _on_career_tree(scen):
+            log('职业哨兵: 已进职业树（新版职业小镇地图）')
+            return True
     for cx, cy in ((int(0.787 * w), int(0.081 * h)), (int(0.787 * w), int(0.058 * h))):
         scen.click(cx, cy)
         time.sleep(2.0)

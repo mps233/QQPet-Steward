@@ -175,12 +175,18 @@ class AdventureScenario(DeviceScenario):
             + (', '.join(f'{t!r}@({x},{y})' for t, x, y, _ in results) or '无'))
         if not any(BAD_WEATHER_KEYWORD in text for text, *_ in results):
             return False
-        # OCR 坐标是下半屏裁剪图内的，点击要加回纵偏移
-        recall = find_text(results, RECALL_KEYWORD)
-        if not recall:
-            raise RuntimeError('检测到"天色不对"但未找到召回按钮')
-        log(f'检测到"天色不对"，点击召回 ({recall[0]}, {half_y + recall[1]})')
-        self.click(recall[0], half_y + recall[1])
+        # 优先按原生 content-desc="召回" 定位（实测 OCR 偶尔会把「召回」漏读成单字「召」），
+        # 找不到再退回下半屏 OCR 坐标
+        recall_hit = self.see('adventure_recall')
+        if recall_hit:
+            rx, ry = recall_hit[0], recall_hit[1]
+        else:
+            recall = find_text(results, RECALL_KEYWORD)
+            if not recall:
+                raise RuntimeError('检测到"天色不对"但未找到召回按钮')
+            rx, ry = recall[0], half_y + recall[1]
+        log(f'检测到"天色不对"，点击召回 ({rx}, {ry})')
+        self.click(rx, ry)
         time.sleep(CLICK_INTERVAL)
         # 点召回后确认弹窗可能延迟弹出，最多重试 RECALL_CONFIRM_TRIES 次；
         # 每轮同时看是否还在"正在冒险"页——若是说明上次召回没点中/没生效，
@@ -197,15 +203,13 @@ class AdventureScenario(DeviceScenario):
                     log('确认召回成功，已离开冒险')
                     return True
                 log(f'点击确认召回后仍在冒险/弹窗未关，重新点击召回 '
-                    f'({recall[0]}, {half_y + recall[1]}) '
-                    f'({attempt}/{RECALL_CONFIRM_TRIES})')
-                self.click(recall[0], half_y + recall[1])
+                    f'({rx}, {ry}) ({attempt}/{RECALL_CONFIRM_TRIES})')
+                self.click(rx, ry)
                 time.sleep(CLICK_INTERVAL)
                 continue
             if self.see('adventure_in'):
-                log(f'仍处于"正在冒险"，重新点击召回 '
-                    f'({recall[0]}, {half_y + recall[1]})')
-                self.click(recall[0], half_y + recall[1])
+                log(f'仍处于"正在冒险"，重新点击召回 ({rx}, {ry})')
+                self.click(rx, ry)
                 time.sleep(CLICK_INTERVAL)
                 continue
             log(f'未找到确认召回按钮，等待重试 ({attempt}/{RECALL_CONFIRM_TRIES})')
