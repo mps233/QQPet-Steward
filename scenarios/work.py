@@ -40,7 +40,14 @@ from datetime import datetime, timedelta
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from src.fatigue import mark_fatigue
-from src.hire_quota import add_hire, duration_minutes, is_full, used_minutes
+from src.hire_quota import (
+    add_hire,
+    duration_minutes,
+    is_full,
+    is_tired_today,
+    mark_tired_today,
+    used_minutes,
+)
 from src.locators import LOCATORS, OCR_MIN_SCORE, locate_cached, see_bounds
 from src.ocr import (find_text, ocr_fullscreen, ocr_texts,
                      parse_countdown_seconds, parse_panel_location)
@@ -75,8 +82,8 @@ DURATION_BOXES = {
 WORK_DURATION_MINUTES = {'10分钟': 10, '45分钟': 45, '2小时': 120, '4小时': 240}
 WORK_SMART_STRATEGIES = frozenset({'最高单位金币', '最高工分效率', '最高单次金币'})
 WORK_REFRESH_MODES = ('仅无目标时长', '低品质免费刷新', '免费+刷新券刷橙红', '关闭')
-QUALITY_RANK = {'': 0, '蓝': 1, '紫': 2, '橙': 3, '红': 4}
-HIGH_QUALITIES = frozenset({'橙', '红'})
+QUALITY_RANK = {'': 0, '蓝': 1, '紫': 2, '橙': 3, '红': 4, '彩': 5}
+HIGH_QUALITIES = frozenset({'橙', '红', '彩'})
 V2_TICKET_REFRESH_MAX = 3  # 免费+刷新券模式单次开工最多消耗几张背包刷新券（防死循环）
 # 新版宠物职业小镇地图 8 栋建筑的原生 content-desc（2026-12 真机实测）
 TOWN_CAREER_DESCS = {
@@ -94,9 +101,31 @@ _V2_NON_JOB_DESCS = frozenset({
     '关闭', '提示', '雇佣', '开始打工', '打工中', '体力不足', '清洁不足',
     '照顾一下', '移除伙伴', '引导蒙层', '引导文案',
 })
-_V2_WORK_MIN_RE = re.compile(r'(\d{1,3})\s*分钟')
+_V2_WORK_MIN_RE = re.compile(r'(\d{1,3})\s*(?<!工)分(?:钟)?')
 _V2_WORK_HOUR_RE = re.compile(r'(\d+(?:\.\d+)?)\s*小时')
-_V2_REWARD_PLUS_RE = re.compile(r'[+＋]\s*(\d{1,6})')
+_V2_REWARD_PLUS_RE = re.compile(r'(?:[+＋]\s*(\d{1,6})|(\d{1,6})\s*[+＋])')
+_V2_SHORT_DURATIONS = frozenset({10, 15, 20, 30, 45, 60, 90})
+
+
+def _parse_v2_duration_mins(text: str) -> int | None:
+    """从新版委托底部详情行解析时长分钟数（兼容丢「钟」、前导时钟图标「①」粘连成「145分钟」等 OCR 抖动）。"""
+    flat = re.sub(r'\s+', '', text or '')
+    if not flat or '工分' in flat:
+        return None
+    m = _V2_WORK_MIN_RE.search(flat)
+    if m:
+        v = int(m.group(1))
+        # 时钟图标 ① 偶尔被 OCR 识别成数字 '1' 与两位数粘连（如 '145分钟' / '110分钟' / '160分钟'）
+        if 100 <= v <= 199 and v not in (120, 180) and (v % 100) in _V2_SHORT_DURATIONS:
+            v = v % 100
+        if 5 <= v <= 480:
+            return v
+    mh = _V2_WORK_HOUR_RE.search(flat)
+    if mh:
+        v = int(float(mh.group(1)) * 60)
+        if 5 <= v <= 480:
+            return v
+    return None
 
 
 def _minutes_to_duration_label(mins: int) -> str:
@@ -109,10 +138,12 @@ def _minutes_to_duration_label(mins: int) -> str:
 
 
 def classify_card_quality(screen, card: dict) -> str:
-    """从新版委托卡左上角品质宝石的 HSV 色相识别品质（红/橙/紫/蓝，未知返回 ''）。
+    """从新版委托卡左上角品质宝石的 HSV 色相识别品质（彩/红/橙/紫/蓝，未知返回 ''）。
 
-    真机实测（1080×2412，云朵梦舍 + 风铃旅社 8 张卡 8/8 精确分离）：
-      红: H<=8 或 H>=165  /  橙: 9..28  /  蓝: 95..125  /  紫: 126..164
+    真机实测（1080×2412，云朵梦舍 + 风铃旅社）：
+      - 裁切区域收紧到左上角 [0.02..0.13]，避免卡片底图蓝天渗入把红/彩宝石误判成蓝；
+      - 彩钻（璀璨 5 档）含多种高饱和色相面：>= 3 个色相桶均有显著像素时判为「彩」；
+      - 单色宝石：红(H<=8 或 H>=165) / 橙(9..28) / 蓝(95..125) / 紫(126..164)。
     """
     if screen is None or not hasattr(screen, 'shape'):
         return ''
@@ -122,17 +153,17 @@ def classify_card_quality(screen, card: dict) -> str:
         h_img, w_img = screen.shape[:2]
         x1, y1, x2, y2 = card['x1'], card['y1'], card['x2'], card['y2']
         cw, ch = x2 - x1, y2 - y1
-        px1 = max(0, x1 + int(cw * 0.02))
-        px2 = min(w_img, x1 + int(cw * 0.18))
-        py1 = max(0, y1 + int(ch * 0.02))
-        py2 = min(h_img, y1 + int(ch * 0.18))
+        px1 = max(0, x1 + int(cw * 0.035))
+        px2 = min(w_img, x1 + int(cw * 0.125))
+        py1 = max(0, y1 + int(ch * 0.035))
+        py2 = min(h_img, y1 + int(ch * 0.125))
         if px2 <= px1 or py2 <= py1:
             return ''
         patch = screen[py1:py2, px1:px2]
         hsv = cv2.cvtColor(patch, cv2.COLOR_BGR2HSV)
         mask = (hsv[:, :, 1] > 90) & (hsv[:, :, 2] > 90)
         hs = hsv[:, :, 0][mask]
-        if len(hs) < 150:
+        if len(hs) < 100:
             return ''
         buckets = {
             '红': int(np.sum((hs <= 8) | (hs >= 165))),
@@ -140,8 +171,12 @@ def classify_card_quality(screen, card: dict) -> str:
             '蓝': int(np.sum((hs >= 95) & (hs <= 125))),
             '紫': int(np.sum((hs >= 126) & (hs < 165))),
         }
+        green_cyan = int(np.sum((hs > 28) & (hs < 95)))
+        rich_hues = sum(1 for c in (*buckets.values(), green_cyan) if c >= 45)
+        if rich_hues >= 3 and len(hs) >= 250:
+            return '彩'
         best_q, best_cnt = max(buckets.items(), key=lambda kv: kv[1])
-        return best_q if best_cnt >= 150 else ''
+        return best_q if best_cnt >= 100 else ''
     except Exception:  # noqa: BLE001 - 图像异常不影响选卡
         return ''
 
@@ -666,23 +701,22 @@ class WorkScenario(DeviceScenario):
         reward_nums: list[tuple[int, int]] = []  # (x, value)
         for text, x, y, _s in sorted(rows, key=lambda r: (r[2], r[1])):
             flat = text.replace(' ', '')
-            if mins is None:
-                m = _V2_WORK_MIN_RE.search(flat)
-                if m:
-                    v = int(m.group(1))
-                    if 5 <= v <= 480:
-                        mins = v
-                else:
-                    mh = _V2_WORK_HOUR_RE.search(flat)
-                    if mh:
-                        v = int(float(mh.group(1)) * 60)
-                        if 5 <= v <= 480:
-                            mins = v
-            # 底部「获得」区左侧第一个图标是金币（+414 / +2110），第二个是工分（+41 / +156）
+            if mins is None and y < bot.shape[0] * 0.65:
+                mins = _parse_v2_duration_mins(flat)
+            # 底部「获得」区左侧第一个图标是金币（+414 / +2110），第二个是工分（+41 / 96+）
             if y >= bot.shape[0] * 0.5 and x <= w * 0.55:
                 mp = _V2_REWARD_PLUS_RE.search(flat)
                 if mp:
-                    reward_nums.append((x, int(mp.group(1))))
+                    val = int(mp.group(1) or mp.group(2))
+                    reward_nums.append((x, val))
+        if mins is None:
+            # 兜底：单行紧裁时长区再 OCR 一次（消除右侧体力/雇佣文字干扰）
+            bh = bot.shape[0]
+            dur_crop = bot[int(bh * 0.22):int(bh * 0.48), :int(w * 0.45)]
+            for text, *_ in ocr_texts(dur_crop):
+                mins = _parse_v2_duration_mins(text)
+                if mins is not None:
+                    break
         reward_nums.sort(key=lambda r: r[0])
         coins = reward_nums[0][1] if reward_nums else None
         points = reward_nums[1][1] if len(reward_nums) >= 2 else None
@@ -988,11 +1022,17 @@ class WorkScenario(DeviceScenario):
         没有可点按钮就直接关闭雇佣面板，由 run() 点 work_start 直接开工。
         点击时日志附该行文字（谁被雇了一目了然）。
         """
-        if self.hire_wait and self.hire_name:
+        skip_target = bool(
+            self.hire_name
+            and (is_tired_today(self.hire_name)
+                 or (self.hire_daily_hours > 0 and is_full(self.hire_name, self.hire_daily_hours)))
+        )
+        if self.hire_wait and self.hire_name and not skip_target:
             self._hire_target_or_wait()
             return
         screen = self.screen()
-        picked = pick_employ_button(ocr_fullscreen(screen), screen.shape[1], self.hire_name)
+        prefer = '' if skip_target else self.hire_name
+        picked = pick_employ_button(ocr_fullscreen(screen), screen.shape[1], prefer)
         if not picked:
             log('未找到雇佣按钮，直接关闭雇佣页面')
             self._close_employ_panel()
@@ -1194,6 +1234,7 @@ class WorkScenario(DeviceScenario):
                     note=f'打工要雇的「{self.hire_name}」正{busy}，先去冒险；到点回去雇他')
             if row is not None:
                 log(f'优先雇佣「{self.hire_name}」{row["status"]}（今天不可雇），等也没用，换收益最高的人')
+                mark_tired_today(self.hire_name, log)
             else:
                 log(f'雇佣面板里没找到「{self.hire_name}」，回落收益最高的人')
             break
@@ -1355,7 +1396,9 @@ class WorkScenario(DeviceScenario):
             # ——**不空等、不延后**（行为固定，没有策略选项）。
             if self.hire_name:
                 limit = self.hire_daily_hours
-                if limit > 0 and is_full(self.hire_name, limit):
+                if is_tired_today(self.hire_name):
+                    log(f'{self.hire_name} 今天已标记"很累了"（当天不可再雇）→ 直接走面板挑收益最高的人')
+                elif limit > 0 and is_full(self.hire_name, limit):
                     log(f'{self.hire_name} 今天已被雇 {used_minutes(self.hire_name)} 分钟'
                         f'（上限 {limit:g} 小时），再雇也没收益 → 走面板挑别人')
                 elif self._work_via_friend_hire():

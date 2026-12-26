@@ -163,6 +163,8 @@ def parse_session_reward(kind: str, texts) -> dict:
            'pet': '', 'owner': '', 'note': '', 'ad_coins': None,
            'hired_pet': '', 'hired_owner': '', 'hired_by': '', 'hired_by_owner': ''}
     gi = next((i for i, t in enumerate(toks) if '成绩' in t), -1)
+    is_v2_settle = any(k in t for t in toks for k in ('本次获得', '再学一次', '再次打工'))
+    has_v2_ad_task = is_v2_settle and any('广告任务' in t for t in toks)
     for i, t in enumerate(toks):
         if not out['course']:
             m = _REWARD_COURSE_RE.match(t)
@@ -175,10 +177,13 @@ def parse_session_reward(kind: str, texts) -> dict:
         m = _REWARD_ATTR_RE.match(t)
         if m:
             out['attrs'][m.group(1)] = int(m.group(2))
-        if out['coins'] is None:
-            m = _REWARD_COIN_RE.search(t)
-            if m:
+        m = _REWARD_COIN_RE.search(t)
+        if m:
+            if out['coins'] is None:
                 out['coins'] = int(m.group(1))
+            elif kind == 'work' and has_v2_ad_task and out['ad_coins'] is None:
+                # 新版打工结算页"广告任务"卡片的奖励写成第二个「金币+N」（不带"看视频"前缀）
+                out['ad_coins'] = int(m.group(1))
         # 岗位 / 工分 / 工资构成是**打工页专有**字段：学习页只解析课程·学分·属性，
         # 万一两页出现同形文案也不互相污染
         if kind == 'work':
@@ -235,7 +240,7 @@ def parse_session_reward(kind: str, texts) -> dict:
                 out['grade'] = m.group(1)
                 break
     # 新版学习/打工结算页：课程/岗位名直接印在照片左上角徽章（无"课程:"或"(10分钟)"后缀）
-    if any(k in t for t in toks for k in ('本次获得', '再学一次', '再次打工')):
+    if is_v2_settle:
         if kind == 'school' and not out['course']:
             out['course'] = _extract_new_settle_title(toks)
         elif kind == 'work' and not out['job']:
@@ -251,16 +256,31 @@ def parse_session_reward(kind: str, texts) -> dict:
                 break
             parts.append(s)
         out['note'] = ''.join(parts)[:120]
-    # 打工页的宠物名**没有"姓名"标签**（实测结构：工资明细 / 日期 / 杨萌萌 / 主人: Serena /
+    # 新版打工结算页的「宠物名 / 主人：XXX」角标展示的是**被雇佣的好友宠物**（单人打工不显示），
+    # 不能当成自己的 pet/owner，更不能把紧跟在日期后面的岗位名（如"破解幻境迷宫"）误认成宠物名。
+    di = next((i for i, t in enumerate(toks) if _REWARD_DATE_RE.search(t)), -1)
+    oi = next((i for i, t in enumerate(toks) if _REWARD_OWNER_RE.match(t)), -1)
+    if is_v2_settle and kind == 'work' and oi >= 0 and not out['hired_owner'] and not out['hired_by']:
+        out['hired_owner'] = out['owner']
+        out['owner'] = ''
+        start = di + 1 if 0 <= di < oi else max(0, oi - 3)
+        for t in reversed(toks[start:oi]):
+            s = t.strip()
+            if (1 <= len(s) <= 16 and s not in _REWARD_TITLE_WORDS
+                    and s != out['job']
+                    and not re.fullmatch(r'\d+', s)
+                    and re.fullmatch(r'[\w\u4e00-\u9fff·]+', s)):
+                out['hired_pet'] = s
+                break
+    # 老版打工页的宠物名**没有"姓名"标签**（实测结构：工资明细 / 日期 / 杨萌萌 / 主人: Serena /
     # 岗位行 …），所以标签没命中时兜底取"日期行之后、主人行之前"的那一项；
-    # 只收短昵称形态并排除结算页固定标题词，防止把"成绩"这类标题当成宠物名。
-    if not out['pet']:
-        di = next((i for i, t in enumerate(toks) if _REWARD_DATE_RE.search(t)), -1)
-        oi = next((i for i, t in enumerate(toks) if _REWARD_OWNER_RE.match(t)), -1)
+    # 只收短昵称形态并排除结算页固定标题词和岗位/课程名，防止把标题当成宠物名。
+    elif not out['pet']:
         if 0 <= di < oi:
             for t in toks[di + 1:oi]:
                 s = t.strip()
                 if (1 <= len(s) <= 16 and s not in _REWARD_TITLE_WORDS
+                        and s not in (out['job'], out['course'])
                         and not re.fullmatch(r'\d+', s)
                         and re.fullmatch(r'[\w\u4e00-\u9fff·]+', s)):
                     out['pet'] = s

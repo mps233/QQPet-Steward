@@ -297,6 +297,39 @@ class TestV2PropsAndSettings:
             hsv[:, :, 2] = 220
             bgr = cv2.cvtColor(hsv, cv2.COLOR_HSV2BGR)
             assert work.classify_card_quality(bgr, card) == q
+        # 彩钻：左上角宝石区 [0.035..0.125]（14..50）内同时含红/绿/蓝/紫多个高饱和色相面
+        hsv_r = np.zeros((400, 400, 3), dtype=np.uint8)
+        hsv_r[14:32, 14:32, 0] = 2     # 红
+        hsv_r[14:32, 32:50, 0] = 60    # 绿/青
+        hsv_r[32:50, 14:32, 0] = 105   # 蓝
+        hsv_r[32:50, 32:50, 0] = 142   # 紫
+        hsv_r[:, :, 1] = 220
+        hsv_r[:, :, 2] = 230
+        bgr_r = cv2.cvtColor(hsv_r, cv2.COLOR_HSV2BGR)
+        assert work.classify_card_quality(bgr_r, card) == '彩'
+        assert work.should_refresh_commissions(
+            [{'idx': 0, 'name': '彩卡', 'mins': 45, 'coins': 500, 'quality': '彩'}],
+            '最高单位金币', '低品质免费刷新',
+        )[0] is False
+
+    def test_mark_tired_today_skips_repeat_visits(self):
+        from src import hire_quota as hq
+        assert hq.is_tired_today('柠檬..') is False
+        assert hq.is_full('柠檬..', 4.0) is False
+        hq.mark_tired_today('柠檬..')
+        assert hq.is_tired_today('柠檬..') is True
+        assert hq.is_full('柠檬..', 4.0) is True
+        assert hq.is_full('柠檬..', 0) is True
+
+    def test_parse_v2_duration_and_trailing_plus(self):
+        assert work._parse_v2_duration_mins('①45分钟') == 45
+        assert work._parse_v2_duration_mins('①45分') == 45
+        assert work._parse_v2_duration_mins('145分钟') == 45  # 时钟图标 ① 粘连成 '1'
+        assert work._parse_v2_duration_mins('120分钟') == 120  # 2 小时不能被拆
+        assert work._parse_v2_duration_mins('240分钟') == 240
+        assert work._parse_v2_duration_mins('工分+54') is None
+        m = work._V2_REWARD_PLUS_RE.search('96+')
+        assert m is not None and int(m.group(1) or m.group(2)) == 96
 
 
 class TestHourglassAndSettings:
@@ -332,3 +365,20 @@ class TestHourglassAndSettings:
         assert validate_field('items.hourglass_threshold', 101)[0] is False
         assert validate_field('employed.action', '立刻召回') == (True, '立刻召回')
         assert validate_field('employed.action', '等到25/75（小于45min）') == (True, '等到25/75（小于45min）')
+
+    def test_v2_work_settlement_hired_pet_and_ad_coins(self):
+        from src.scenario import parse_session_reward
+        toks = [
+            '18:18', '恭喜亮成', '2026/12/26 17:33', '破解幻境迷宫',
+            '嘻嘻', '主人：Yoke', '很好', '本次获得', '广告任务',
+            '工分+54', '金币+836', '金币+198', '分享', '再次打工',
+        ]
+        r = parse_session_reward('work', toks)
+        assert r['job'] == '破解幻境迷宫'
+        assert r['coins'] == 836
+        assert r['workpoints'] == 54
+        assert r['ad_coins'] == 198
+        assert r['hired_pet'] == '嘻嘻'
+        assert r['hired_owner'] == 'Yoke'
+        assert r['pet'] == ''
+        assert r['owner'] == ''

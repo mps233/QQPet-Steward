@@ -34,42 +34,83 @@ def duration_minutes(duration: str) -> int:
     return max(1, secs // 60) if secs else 45
 
 
-def load_hire_quota() -> tuple[str, dict[str, int]]:
-    """读当天账本：返回 (日期, {好友名: 已用分钟})。文件缺失/损坏/跨天 → 空账本。"""
+def _load_raw() -> tuple[str, dict[str, int], set[str]]:
+    """读当天账本（含已用分钟与今日已标记很累的好友集合）。文件缺失/损坏/跨天 → 空账本。"""
     today = date.today().isoformat()
     try:
         raw = json.loads(HIRE_QUOTA_FILE.read_text(encoding='utf-8'))
     except (OSError, ValueError):
-        return today, {}
+        return today, {}, set()
     if not isinstance(raw, dict) or raw.get('date') != today:
-        return today, {}   # 跨天（或格式不对）→ 清零
+        return today, {}, set()   # 跨天（或格式不对）→ 清零
     mins = raw.get('mins')
-    if not isinstance(mins, dict):
-        return today, {}
     out: dict[str, int] = {}
-    for k, v in mins.items():
-        if isinstance(v, (int, float)) and v > 0:
-            out[str(k)] = int(v)
+    if isinstance(mins, dict):
+        for k, v in mins.items():
+            if isinstance(v, (int, float)) and v > 0:
+                out[str(k)] = int(v)
+    raw_tired = raw.get('tired')
+    tired: set[str] = set()
+    if isinstance(raw_tired, list):
+        for item in raw_tired:
+            s = str(item or '').strip()
+            if s:
+                tired.add(s)
+    return today, out, tired
+
+
+def load_hire_quota() -> tuple[str, dict[str, int]]:
+    """读当天账本：返回 (日期, {好友名: 已用分钟})。文件缺失/损坏/跨天 → 空账本。"""
+    today, out, _tired = _load_raw()
     return today, out
 
 
-def _write(today: str, mins: dict[str, int]) -> None:
+def _write(today: str, mins: dict[str, int], tired: set[str] | None = None) -> None:
     try:
         # 原子写（见 docs/review/07-进程间契约.md B 节）
-        write_json(HIRE_QUOTA_FILE, {'date': today, 'mins': mins})
+        payload: dict = {'date': today, 'mins': mins}
+        if tired:
+            payload['tired'] = sorted(tired)
+        write_json(HIRE_QUOTA_FILE, payload)
     except OSError:
         pass   # 记账失败只影响"还要不要雇"，不该让打工中断
 
 
 def used_minutes(name: str) -> int:
     """某个好友今天已被雇的分钟数（name 传配置里的目标名）。"""
-    _, mins = load_hire_quota()
+    _, mins, _ = _load_raw()
     return int(mins.get(name, 0))
 
 
+def is_tired_today(name: str) -> bool:
+    """该好友今天是否已被雇佣面板确认「对方今天很累了」（当天不可再雇，跨天自动清零）。"""
+    if not _name_configured(name):
+        return False
+    _, _, tired = _load_raw()
+    return name.strip() in tired
+
+
+def mark_tired_today(name: str, quiet_log=None) -> None:
+    """把该好友标记为今天已很累（当天后续轮次直接跳过进他家空点 hire 与下拉查找）。"""
+    if not _name_configured(name):
+        return
+    today, mins, tired = _load_raw()
+    key = name.strip()
+    if key in tired:
+        return
+    tired.add(key)
+    _write(today, mins, tired)
+    if quiet_log is not None:
+        quiet_log(f'好友配额记账: 已标记「{key}」今天很累（当天不再重复去他家点雇佣）')
+
+
 def is_full(name: str, limit_hours: float) -> bool:
-    """该好友今天是否已被雇满（limit_hours <= 0 表示不限制）。"""
-    if not name or limit_hours <= 0 or not _name_configured(name):
+    """该好友今天是否已被雇满（limit_hours <= 0 表示不限制，但仍尊重今日很累标记）。"""
+    if not name or not _name_configured(name):
+        return False
+    if is_tired_today(name):
+        return True
+    if limit_hours <= 0:
         return False
     return used_minutes(name) >= int(limit_hours * 60)
 
@@ -78,9 +119,9 @@ def add_hire(name: str, minutes: int, quiet_log=None) -> int:
     """记一次雇佣：把该好友今天的被雇时长加上 minutes，返回累计分钟数。"""
     if not name or minutes <= 0:
         return 0
-    today, mins = load_hire_quota()
+    today, mins, tired = _load_raw()
     mins[name] = int(mins.get(name, 0)) + int(minutes)
-    _write(today, mins)
+    _write(today, mins, tired)
     if quiet_log is not None:
         quiet_log(f'好友配额记账: {name} 今天已被雇 {mins[name]} 分钟')
     return mins[name]
