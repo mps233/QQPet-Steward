@@ -33,13 +33,17 @@ The dashboard in the current build; the interface is Chinese-only.
 
 *Left: Overview — profile card, today's stats, task list and run controls. Right: Adventure log — totals, earnings chart and per-run history.*
 
+<img src="docs/screens/school-work.png" alt="Left: study settings page; right: work settings page" width="100%">
+
+*Left: Study settings — stage-aware course tiers, hidden-career course strategy, quotas and items. Right: Work settings — job selection strategy, refresh policy, friend hiring and live run status.*
+
 <img src="docs/screens/career-logs.png" alt="Left: career tree page; right: earnings page" width="100%">
 
-*Left: Career tree — attribute values and career routes by tier. Right: Earnings — per-session study and work rewards; names are redacted.*
+*Left: Career tree — attribute values, unlocked tiers and star ratings. Right: Earnings — per-session study and work rewards.*
 
 <img src="docs/screens/notifications-settings.png" alt="Left: notifications page; right: settings page" width="100%">
 
-*Left: Notifications — delivery channels such as Feishu and Telegram. Right: Settings — tasks, care, system and phone remote entries.*
+*Left: Notifications — delivery channels such as Feishu and Telegram. Right: Settings — study/work visual configs, care, system and phone remote entries.*
 
 ## Features
 
