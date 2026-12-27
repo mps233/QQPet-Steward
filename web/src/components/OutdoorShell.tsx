@@ -3,7 +3,7 @@ import { assetUrl } from '../lib/connection'
 import { icon } from '../lib/icons'
 
 /** 实景头图与裁切后 3D 道具图的版本号（覆盖同名图片后 +1 破除 max-age=3600 缓存） */
-export const OUTDOOR_ASSET_VER = 4
+export const OUTDOOR_ASSET_VER = 5
 
 export const outdoorAsset = (path: string) =>
   assetUrl(`${path}?v=${OUTDOOR_ASSET_VER}`)

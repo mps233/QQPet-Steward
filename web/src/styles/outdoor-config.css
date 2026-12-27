@@ -266,7 +266,7 @@ main section[data-page="work"]:not([data-page="main"]) {
   position: absolute;
   left: 0;
   right: 0;
-  top: 41.7%;
+  top: 37.5%;
   height: 8.6%;
   display: flex;
   align-items: center;
@@ -285,7 +285,7 @@ main section[data-page="work"]:not([data-page="main"]) {
   position: absolute;
   left: 0;
   right: 0;
-  top: 52.2%;
+  top: 47.5%;
   height: 13%;
   display: flex;
   align-items: center;
@@ -305,7 +305,7 @@ main section[data-page="work"]:not([data-page="main"]) {
   position: absolute;
   left: 0;
   right: 0;
-  top: 65%;
+  top: 60.1%;
   height: 7%;
   display: flex;
   align-items: center;
@@ -320,7 +320,7 @@ main section[data-page="work"]:not([data-page="main"]) {
   position: absolute;
   left: 0;
   right: 0;
-  top: 73.4%;
+  top: 68.5%;
   display: flex;
   justify-content: center;
 }
