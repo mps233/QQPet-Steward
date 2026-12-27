@@ -42,6 +42,7 @@ export function PlanPage() {
       treeLines={d.tree_lines ?? {}}
       treeTiers={d.tree_tiers ?? {}}
       equipped={d.equipped ?? null}
+      dynamicOnIcons={d.dynamic_on_icons}
       gates={gates}
     />
   )

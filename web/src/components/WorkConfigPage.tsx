@@ -119,10 +119,10 @@ export function WorkConfigPage({
       headerPlaque={
         <div className="oc-sign-overlay">
           <div className="oc-sign-cap-slot">
-            <span className="oc-sign-cap-text">职业小镇</span>
+            <span className="oc-sign-cap-text">{workLocation}</span>
           </div>
           <div className="oc-sign-title-slot">
-            <h1 className="oc-sign-title">{workLocation}</h1>
+            <h1 className="oc-sign-title">打工设置</h1>
           </div>
           <div className="oc-sign-stars-slot" aria-label="五星好评">
             <span>★</span>
@@ -144,7 +144,7 @@ export function WorkConfigPage({
         <div className="oc-paper-flow">
           <div className="oc-sheet-bar">
             <div className="oc-sheet-heading">
-              <span>打工设置</span>
+              <span>工作委托</span>
               <span className="oc-info-dot" title="修改后自动保存，下一轮打工生效">!</span>
             </div>
             <div className="oc-refresh-group">

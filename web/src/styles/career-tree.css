@@ -30,37 +30,35 @@
   /* 官方实测配色（截图像素采样，见规格文档第 1 节） */
   --ct-bg-top: #5d4443;
   --ct-bg-bot: #8a6860;
-  --ct-cap-bg: rgba(46, 32, 31, 0.62); /* 属性胶囊：压暗的深棕 */
+  --ct-cap-bg: rgba(255, 255, 255, 0.045); /* 属性胶囊：官方 iOS 柔亮磨砂胶囊 */
   --ct-plate: #553f3b; /* 名字牌深棕 */
   --ct-plate-on: #fff04e; /* 已展示黄牌 */
-  --ct-line: #454545; /* 普通连线 */
-  --ct-line-on: #fff04e; /* 已展示金连线 */
-  --ct-dim: rgba(255, 255, 255, 0.45); /* 副标题 */
+  --ct-line: rgba(68, 48, 44, 0.78); /* 普通连线（暖棕暗线） */
+  --ct-line-on: #f7d954; /* 已解锁金连线 */
+  --ct-dim: rgba(186, 130, 131, 0.86); /* 官方暖豆沙红副标题（实测 #ac8081） */
   /* ---------- 尺寸基准（唯一数据源） ----------
      三个**实测**变量由 JS 写进来（CareerTree 的 useCareerMetrics）：
        --ct-col   列步进        原机 83.0 / 用户机 92.0
-       --ct-node  六边形盒边长   原机 57.0 / 用户机 60.7
-       --ct-row   行步进        原机 120.0 / 用户机 134.0
-     剩下的全部由这三个按**实测比例**推出来，不再各写一个 magic number。
-
-     比例出处（原机 360dp 一屏像素实测，见 docs/CAREER-TREE-OFFICIAL.md）：
-       名字牌宽 52 / col 83 = 0.6265   高 25.3 / col 83 = 0.3048
-       名字牌字 13 / col 83 = 0.1566   层级字 11 / col 83 = 0.1325
-       列头字 13 / col 83 = 0.1566     副标题 12 / col 83 = 0.1446
-       层级列宽 26 / col 83 = 0.3133   列头行高 26 / col 83 = 0.3133
-     兜底值取原机（JS 没跑起来时至少是原机样子）。 */
+       --ct-node  六边形盒边长   原机 62.5 / 用户机 67.0
+       --ct-row   行步进        原机 120.0 / 用户机 134.0 */
   --ct-col: 83px;
-  --ct-node: 57px;
+  --ct-node: 52px;
   --ct-row: 120px;
 
   --ct-plate-w: calc(var(--ct-col) * 0.6265);
-  /* 牌高：原机 25.3 / 83 = 0.3048；官方 420 屏实测 27.3 / 92 = 0.2967，取均值 */
-  --ct-plate-h: calc(var(--ct-col) * 0.3008);
+  /* 2026-12 新版名字牌更纤薄（420 屏约 23.5pt），给下方星级行腾出空间 */
+  --ct-plate-h: calc(var(--ct-col) * 0.255);
+  --ct-plate-mt: calc(var(--ct-col) * 0.075);
+  /* 420 屏星体实高 9.1pt / viewBox 占比 0.79 = 11.5pt (0.125col) */
+  --ct-stars-h: calc(var(--ct-col) * 0.125);
+  --ct-stars-mt: calc(var(--ct-col) * 0.05);
+  /* 连线上下等距留白（PNG 已裁掉透明留白，上下共用同一个 token 实现严格等距） */
+  --ct-seg-gap: calc(var(--ct-col) * 0.075);
   --ct-gutter: calc(var(--ct-col) * 0.3133);   /* 左侧层级标签列宽 = 列头行高 */
   /* 名字牌字号：原机每字 10.7 / 83 = 0.129；官方 420 屏每字 12 / 92 = 0.1304，取 0.1304 */
   --ct-font-plate: calc(var(--ct-col) * 0.1304);
   --ct-font-tier: calc(var(--ct-col) * 0.1325);
-  --ct-font-sub: calc(var(--ct-col) * 0.1446);
+  --ct-font-sub: calc(var(--ct-cw) * 0.0333); /* 官方 d2.java: 14dp / 420 */
 
   min-height: 100%;
   display: flex;
@@ -82,11 +80,11 @@
    *   （用户实报「我们的底部都触底了」，实测最后一行牌子底 911.7 / 屏高 912）。
    *
    * 官方是**贴着状态栏下沿**起算的：圆盘顶 55.3 ≈ 状态栏下沿(≈45) + 10。
-   * 职业树是整屏页（body 的 safe-area 已被下面的 `padding-top:0` 抵消），
-   * 所以这里只需要留「圆盘顶 − 行高起点」这一点点：0.06col（92×0.06 = 5.5），
-   * 加上 .ct-back 自身的 top:0 就能落到 55 附近。
-   * ⚠️ 别再写回 0.297：那会让整页白白少掉 ~20pt，底部必然触底。 */
-  padding: calc(var(--ct-col) * 0.06) 0 0;
+   * 职业树是整屏沉浸式页（body 的 padding-top 已清零让深棕渐变铺到状态栏后），
+   * 在 `apple-mobile-web-app-status-bar-style="black-translucent"` 下 y=0 位于屏幕物理顶边，
+   * 必须把 `env(safe-area-inset-top, 0px)` 补回 `.ct-head`，桌面/浏览器下 env 为 0 不受影响，
+   * 真机 PWA 下返回钮与标题正好落在时间/灵动岛下方，且 useCareerMetrics 会自动扣除 headH 适配 5 行。 */
+  padding: calc(env(safe-area-inset-top, 0px) + var(--ct-col) * 0.06) 0 0;
   text-align: center;
 }
 .ct-head-row {
@@ -141,72 +139,79 @@
 }
 
 /* ---------- 属性条 ----------
-   ⚠️ **单位必须用「画布宽度百分比」，不能用 --ct-col**。
-   原因：官方原机 360 宽、一屏 4.34 列 → col=83；本页 420 宽、一屏 4.57 列 → col=92。
-   col 的比值只有 1.108，而画布比值是 1.167 —— **两者不等**，
-   用 col 归一会让属性条整体被压小 5%（实测胶囊/文字/图标都比官方小一圈）。
-
-   官方逐像素实测（1080 截图 / 3 = 360 画布 CSS），全部转成 360 的百分比：
-     三颗胶囊：19.17%~37.78%（宽 18.61%）/ 43.33%~61.47% / 67.31%~85.28%
-     胶囊高 4.167%   图标高 3.583%   文字高 2.861%
-     间隔 5.56% / 5.83%
-   —— 这也是**三个独立胶囊**（早先误做成了一整条连通长条）。 */
+   官方 Kuikly 源码（l5/d.java + l5/b.java + l5/a.java）+ 420pt 真机像素实测：
+     - 3 颗等宽盒：110dp × 24dp（26.19% × 5.71% 画布宽），间距 4dp（0.95%）
+     - 背景胶囊条靠右对齐：98dp × 20dp（23.33% × 4.76%），全圆角 10dp，浅透磨砂底
+     - 图标 24dp × 24dp（5.71%）靠左压在胶囊左端上层
+     - 文字 14dp（3.33%）Medium/Semibold 居中于胶囊内（左留 28dp / 右留 8dp） */
 .ct-attrs {
   display: flex;
-  justify-content: flex-start;
-  gap: 2.2%;                                    /* 图标入内后收窄，保证三颗不出屏 */
+  justify-content: center;
+  gap: calc(var(--ct-cw) * 0.0095);
   align-items: center;
-  margin: 0.42em 0 0 15.5%;
+  margin: calc(var(--ct-col) * 0.20) 0 0;
   padding: 0;
 }
 .ct-attr {
-  /* 胶囊本体：flex 容器，图标 + 文字按**正常文档流**排（图标不再绝对定位）。
-     图标用相对定位微调，父级是胶囊，所以 `relative` 的参照就是胶囊本身。 */
   position: relative;
   display: inline-flex;
   align-items: center;
-  justify-content: flex-start;
-  height: calc(var(--ct-cw) * 0.04167);                /* 胶囊高 15 / 360 */
-  padding: 0 calc(var(--ct-cw) * 0.0180) 0 calc(var(--ct-cw) * 0.0010);
-  gap: calc(var(--ct-cw) * 0.0130);                    /* 图标右缘 → 文字左缘 */
-  border-radius: calc(var(--ct-cw) * 0.02083);        /* 全圆角 = 高/2 */
-  background: var(--ct-cap-bg);
+  justify-content: center;
+  width: calc(var(--ct-cw) * 0.2619);                  /* 110 / 420 */
+  height: calc(var(--ct-cw) * 0.0571);                 /* 24 / 420 */
+  padding: 0 calc(var(--ct-cw) * 0.0190) 0 calc(var(--ct-cw) * 0.0667);
+  box-sizing: border-box;
   white-space: nowrap;
 }
-/* 图标：**相对定位**在胶囊内左侧（用户要求），比胶囊略高、上下各探出一点，
-   视觉上更像「嵌在胶囊左端」。 */
+.ct-attr::before {
+  content: '';
+  position: absolute;
+  right: 0;
+  top: calc(var(--ct-cw) * 0.00476);                   /* (24 - 20) / 2 = 2dp */
+  bottom: calc(var(--ct-cw) * 0.00476);
+  width: calc(var(--ct-cw) * 0.2333);                  /* 98 / 420，左缘正好藏在 24dp 图标中心后 */
+  border-radius: 0 calc(var(--ct-cw) * 0.0238) calc(var(--ct-cw) * 0.0238) 0; /* 官方 l5/b.java: (0, 10, 0, 10)，左端无圆角 */
+  background: var(--ct-cap-bg);
+  pointer-events: none;
+  z-index: 0;
+}
 .ct-attr-ico {
-  position: relative;
-  left: 0;
-  top: 0;
-  flex: none;
-  height: calc(var(--ct-cw) * 0.0524);                 /* 约胶囊高的 1.26 倍，上下各探出一点 */
-  width: calc(var(--ct-cw) * 0.0524);
+  position: absolute;
+  left: calc(var(--ct-cw) * 0.0018);
+  top: calc(var(--ct-cw) * 0.0018);
+  height: calc(var(--ct-cw) * 0.0535);                 /* 紧裁原图视觉等价官方 24dp 框内图标 */
+  width: calc(var(--ct-cw) * 0.0535);
   object-fit: contain;
+  z-index: 1;
+  pointer-events: none;
 }
 .ct-attr b {
-  font-weight: 600;
+  position: relative;
+  z-index: 1;
+  font-weight: 500;
   color: #fff;
-  /* 字号比上一版小一档：0.0376 → 0.0330（用户要求「字体小一点点」） */
-  font-size: calc(var(--ct-cw) * 0.0300);
+  font-size: calc(var(--ct-cw) * 0.0333);              /* 官方 l5/a.java: 14dp */
   line-height: 1;
   letter-spacing: 0;
-  margin-right: calc(var(--ct-cw) * 0.0040);          /* 标签→数字收紧（官方 3.6/360，实测偏松） */
+  margin-right: calc(var(--ct-cw) * 0.0095);           /* 约 4dp 空格 */
 }
 .ct-attr i {
+  position: relative;
+  z-index: 1;
   font-style: normal;
-  font-weight: 700;
+  font-weight: 500;
   color: #fff;
-  font-size: calc(var(--ct-cw) * 0.0300);
+  font-size: calc(var(--ct-cw) * 0.0333);              /* 与标签同字号同字重 */
   line-height: 1;
   letter-spacing: 0;
   font-variant-numeric: tabular-nums;
 }
 
 .ct-sub {
-  /* 官方 420：副标题中心 158.2，属性条中心 114 → 间隔 44 */
-  margin: calc(var(--ct-col) * 0.26) 12px calc(var(--ct-col) * 0.24);
+  margin: calc(var(--ct-cw) * 0.056) 12px calc(var(--ct-col) * 0.16); /* 与官方 83px/1260w 严格 0px 对齐 */
   font-size: var(--ct-font-sub);
+  font-weight: 400;
+  line-height: 1.25;
   color: var(--ct-dim);
   text-align: center;
 }
@@ -311,64 +316,56 @@
   display: flex;
   flex-direction: column;
   align-items: center;
-  /* **顶对齐 + 精确 padding**：官方（420 屏）图标中心比列头中心低 52px，
-     即 cell 顶 → 图标中心 = 52 - 列头行高/2。用居中会把牌的高度也算进去，
-     图标整体下移 29.5px（实测踩到）。 */
-  /* 图标盒 73.6 + 牌 27.7 = 101.3，行高 134 → 富余 32.7，官方是
-     「图标中心 262、牌中心 321」，即中心距 59 → 盒心到牌心 59，
-     盒半高 36.8 + 牌半高 13.85 = 50.65，需要 gap ≈ 8.4（负重叠，靠盒内留白吃） */
-  padding-top: calc(var(--ct-col) * 0.02);
+  /* PNG 顶部透明留白已全部紧裁去掉，顶边就是六边形顶角，不再需要多余 padding-top */
+  padding-top: 0;
   gap: 0;
 }
-/* 连线：每个 .ct-cell 画一段，**从本格的名字牌中心一直画到格子底部**，
-   下一格再从它的图标中心开始 —— 两段在格子边界处首尾相接，视觉上不断。
-   颜色按**本格是否已解锁**：已解锁→金色（官方实测武术家 4 级全解锁→整列金），
-   未解锁→暗灰（官方 7 条只解锁见习的线全是灰，包括画家）。 */
-/* 连线规则（**官方逐像素实测**，2026-10-19）：
-   ┌──────────────────────────────────────────────────────────────┐
-   │ 列型                     线型   范围(CSS)          说明        │
-   │ 武术家（全解锁）          金    286~307 / 406~427   每段 21    │
-   │ 流浪散人（初中级是空格）   灰    **279~548 连续 269**  跨过空格  │
-   │ 画家/侦探等（只解锁见习）  灰    261~270（短）       不接到下一格│
-   └──────────────────────────────────────────────────────────────┘
-   三条结论：
-   1. **金线**接到下一格图标顶前 5（官方 286~307，下格图标顶 312）
-   2. **灰线**只画牌底往下的一小截（261~270 长 9），**不接到下一个图标**
-   3. **中间是空格时，线要贯通**（流浪散人 279~548 一路穿过初级/中级），
-      直到下一个有图标的格子上方 5 才断
-*/
 .ct-cell::before {
   content: '';
   position: absolute;
   left: 50%;
   margin-left: -1px;
   width: 2px;
-  top: calc(var(--ct-col) * 0.02 + var(--ct-node) + var(--ct-col) * 0.055 + var(--ct-plate-h));
-  /* **必须画到格底**，否则和下一格的线接不上（用户反复指出「线断了」）。
-     之前只画 0.16col（14.7px）就停，而下一格的线从它的格顶 0 开始 ——
-     两者之间空出 11px。
-     官方虽然视觉上灰线很短，但那是**被下一格的图标盖住**造成的，
-     线本身铺满整个间距。 */
-  height: calc(var(--ct-row) - (var(--ct-col) * 0.02 + var(--ct-node)
-            + var(--ct-col) * 0.055 + var(--ct-plate-h)));
+  border-radius: 1px;
+  /* 上下留白共用 --ct-seg-gap，保证连线离上方星星/名字牌和下方六边形顶角严格等距 */
+  top: calc(var(--ct-node) + var(--ct-plate-mt) + var(--ct-plate-h) + var(--ct-seg-gap));
+  bottom: var(--ct-seg-gap);
   background: var(--ct-line);
-  opacity: 0.55;
+  opacity: 0.72;
   z-index: 0;
   pointer-events: none;
 }
-/* 金线（本格已解锁）：接到下一格图标顶 */
+/* 带星级行的格子：连线从星级行下方 --ct-seg-gap 起笔，与下方 --ct-seg-gap 完全相等 */
+.ct-cell[data-stars='1']::before {
+  top: calc(
+    var(--ct-node) + var(--ct-plate-mt) + var(--ct-plate-h)
+    + var(--ct-stars-mt) + var(--ct-stars-h) + var(--ct-seg-gap)
+  );
+}
+/* 金线（上下两格都已解锁） */
 .ct-cell[data-lit='1']::before {
   background: var(--ct-line-on);
   opacity: 1;
-  height: calc(var(--ct-row) - (var(--ct-col) * 0.02 + var(--ct-node)
-            + var(--ct-col) * 0.055 + var(--ct-plate-h)) - var(--ct-col) * 0.06);
+}
+/* 下一格是空格（如流浪散人 见习→初级）：拉到底部与下格无缝首尾相接，不留断口 */
+.ct-cell[data-next-empty='1']::before {
+  bottom: 0;
+  border-bottom-left-radius: 0;
+  border-bottom-right-radius: 0;
 }
 /* **空格**：线要贯通穿过它（流浪散人初级/中级就是这种），
-   从格顶一直画到格底，和下格首尾相接。 */
+   从格顶一直画到格底，与上下格同色同透明度无缝相接。 */
 .ct-cell[data-empty='1']::before {
   top: 0;
-  height: 100%;
-  opacity: 0.55;
+  bottom: 0;
+  border-radius: 0;
+  opacity: 0.72;
+}
+/* 最后一个空格（如流浪散人 中级→高级 ???）：与普通格共用 --ct-seg-gap */
+.ct-cell[data-empty='1'][data-next-empty='0']::before {
+  bottom: var(--ct-seg-gap);
+  border-bottom-left-radius: 1px;
+  border-bottom-right-radius: 1px;
 }
 /* 最后一格不画 */
 .ct-cell[data-last='1']::before {
@@ -438,9 +435,12 @@
   border-radius: 50% 50% 0 0;
 }
 
-/* 已展示：金色外发光（用户指定用这一版，别改成黄环） */
+/* 已展示：官方是贴合六边形边缘的锐利亮黄外框 + 柔和金色光晕 */
 .ct-node[data-on='1'] {
-  filter: drop-shadow(0 0 6px rgba(255, 240, 78, 0.95));
+  filter:
+    drop-shadow(0 0 1.4px #fff04e)
+    drop-shadow(0 0 1.4px #fff04e)
+    drop-shadow(0 0 6px rgba(255, 232, 68, 0.85));
 }
 
 /* 占位格：只有描边的空六边形 + 大问号 */
@@ -458,23 +458,17 @@
 .ct-plate {
   position: relative;
   z-index: 1;
-  /* 官方 420：图标盒心 y=262、牌心 y=321 → 中心距 59。
-     盒半高 36.8，所以牌顶 = 262 + 59 - 13.85 = 307.15，
-     盒底 = 262 + 36.8 = 298.8 → 牌顶比盒底低 8.4，即 gap ≈ 8.4。
-     但牌还要往上吃进盒的内留白，实际用 0.02col 的轻微负值对齐。 */
-  margin-top: calc(var(--ct-col) * 0.055);
+  margin-top: var(--ct-plate-mt);
   min-width: var(--ct-plate-w);
-  /* 名字牌可以比列宽出一截（官方「素描写手」实测就压到相邻列空隙里） */
   max-width: calc(var(--ct-col) + 12px);
   height: var(--ct-plate-h);
-  /* 左右留白：官方 420 屏三字牌 58.7 - 3×12 = 22.7 → 每边 11.35 / 92 = 0.1234 */
-  padding: 0 calc(var(--ct-col) * 0.1234);
+  padding: 0 calc(var(--ct-col) * 0.115);
   border-radius: calc(var(--ct-plate-h) / 2);
   background: var(--ct-plate);
   display: grid;
   place-items: center;
-  /* 实测名字牌文字高 10dp、每字宽 10.7dp */
   font-size: var(--ct-font-plate);
+  font-weight: 500;
   color: #fff;
   white-space: nowrap;
 }
@@ -485,6 +479,32 @@
 }
 .ct-plate[data-lock='1'] {
   color: rgba(255, 255, 255, 0.92);
+}
+/* 大师占位牌「???」：官方是紧身小胶囊（宽约 42pt），不拉成 4 字长条 */
+.ct-plate[data-ph='1'] {
+  min-width: calc(var(--ct-col) * 0.46);
+  padding: 0 calc(var(--ct-col) * 0.11);
+  color: rgba(255, 255, 255, 0.82);
+}
+
+/* 矩阵格名字牌下方星级行（独立类名 .ct-cell-stars，不与弹窗 .ct-stars 冲突） */
+.ct-cell-stars {
+  position: relative;
+  z-index: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: calc(var(--ct-col) * 0.026);
+  height: var(--ct-stars-h);
+  margin-top: var(--ct-stars-mt);
+  pointer-events: none;
+}
+.ct-cell-star {
+  height: var(--ct-stars-h);
+  width: calc(var(--ct-stars-h) * 70 / 64);
+  display: block;
+  flex: none;
+  pointer-events: none;
 }
 
 /* 左侧层级标签列：**滚动容器的兄弟节点**，不是覆盖层。
@@ -502,6 +522,12 @@
 }
 .ct-tier {
   height: var(--ct-row);
+  box-sizing: border-box;
+  /* 官方实测（iPhone 39.5pt / 一加 39.7pt，Kuikly x1.java 居中在「六边形+名牌」块而非整行）：
+     如果直接对整行 --ct-row(134pt) 居中，文字会掉到 67pt（名牌下方）；
+     用 padding-bottom 扣掉下方星级与连线区域，文字精准落在六边形+名牌中线（39.75pt），
+     同时保持外盒步进严格等于 --ct-row。 */
+  padding-bottom: calc(var(--ct-row) - var(--ct-node) - var(--ct-plate-h));
   display: flex;
   align-items: center;
   justify-content: flex-start;
@@ -603,18 +629,19 @@
   left: calc(50% + 3.2em);
 }
 
-/* 星级 */
+/* 星级（弹窗用官方 Kuikly 48×48 星形 PNG） */
 .ct-stars {
   display: flex;
+  align-items: center;
   justify-content: center;
   gap: 6px;
   margin: 8px 0 4px;
-  font-size: 17px;
-  line-height: 1;
-  color: #f0d9a8;
 }
-.ct-stars .on {
-  color: #f7c948;
+.ct-modal-star {
+  width: 21px;
+  height: 21px;
+  display: block;
+  flex: none;
 }
 
 /* 简介 / 条件 / 升星 三行：左标签 + 右值 */

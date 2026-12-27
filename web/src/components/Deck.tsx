@@ -166,11 +166,6 @@ export function Deck({
           <div className="dtitle">
             <span className={'dot' + (running ? ' on' : ' off')} id="runnerDot" />
             <span id="runnerState">{state}</span>
-            {activityTarget ? (
-              <span className="dtitle-go">
-                {activityTarget === 'school' ? '学园设置 ›' : '小镇设置 ›'}
-              </span>
-            ) : null}
           </div>
           {/* 剩余时间单独成行（原先在 .dtitle 里、被 .dhint{display:none} 关掉了）。
               为什么不放回标题行：.drawer 只有 62u 宽（390px 屏约 67px），

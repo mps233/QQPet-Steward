@@ -1155,6 +1155,14 @@ def plan_data() -> dict:
     equipped = ud.get('equipped') if isinstance(ud, dict) else None
     if not isinstance(equipped, dict):
         equipped = None
+    dyn_on_dir = RUNS / 'career_icons_on'
+    try:
+        dynamic_on_icons = sorted(
+            p.stem for p in dyn_on_dir.glob('*.png')
+            if re.fullmatch(r'[0-7]_[0-4]', p.stem)
+        ) if dyn_on_dir.is_dir() else []
+    except OSError:
+        dynamic_on_icons = []
     return {
         'ok': True, 'values': v, 'total': total, 'total_target': 2250,
         'jr_n': sum(1 for l in lines if l['jr']),
@@ -1163,6 +1171,7 @@ def plan_data() -> dict:
         'tree_lines': tree_lines,          # 职业树页：8 线的实测解锁记录（含见习名）
         'tree_tiers': tiers_db,            # 职业树页：逐级解锁记录（可能为空）
         'equipped': equipped,              # 职业树页：已展示的线 + 职业名
+        'dynamic_on_icons': dynamic_on_icons,  # 哨兵动态抠取的彩色职业图标（如 ['6_3']）
         'steps': [[s[0], s[1], s[2], s[3]] for s in steps],
         'lines_meta': lines_meta,
         'gates': gates,
@@ -2584,6 +2593,13 @@ class Handler(BaseHTTPRequestHandler):
                         self._send_media(CTYPE[suffix], fp.read_bytes(), 'max-age=3600')
                     else:
                         self._send(200, CTYPE[suffix], fp.read_bytes(), 'max-age=3600')
+                elif path.startswith('/qp-icons/career/on/') and re.fullmatch(r'[0-7]_[0-4]\.png', Path(path).name):
+                    dyn_root = (RUNS / 'career_icons_on').resolve()
+                    dyn_fp = (dyn_root / Path(path).name).resolve()
+                    if dyn_fp.is_file() and dyn_fp.is_relative_to(dyn_root):
+                        self._send(200, 'image/png', dyn_fp.read_bytes(), 'max-age=3600')
+                    else:
+                        self._send(404, 'text/plain; charset=utf-8', b'icon not found')
                 else:
                     self._send(404, 'text/plain', b'not found')
             elif path in ('/icon-192.png', '/icon-512.png', '/apple-touch-icon.png'):

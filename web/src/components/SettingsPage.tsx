@@ -673,37 +673,18 @@ export function SettingsPage({
   const gid = grp ? (GROUPS[grp] ? grp : LEGACY_GROUP_ALIASES[grp] ?? null) : null
   const g = gid ? GROUPS[gid] ?? null : null
 
-  if (!g) {
+  // 兼容旧直链 `?tab=set&grp=school|work|career|employed`：直接跳新版可视化设置页
+  useEffect(() => {
+    if ((gid === 'school' || gid === 'work') && onOpenOutdoor) {
+      onOpenOutdoor(gid)
+    }
+  }, [gid, onOpenOutdoor])
+
+  if (!g || ((gid === 'school' || gid === 'work') && onOpenOutdoor)) {
     return (
       <>
         <NavHead title="设置" onBack={onExit} />
         <div className="set-page" id="setMenu">
-          {onOpenOutdoor ? (
-            <div className="oc-set-banner">
-              <button
-                type="button"
-                className="oc-set-card"
-                onClick={() => onOpenOutdoor('school')}
-              >
-                <img src={assetUrl('/qp-icons/official/study_book.png')} alt="" />
-                <div>
-                  <strong>宠物学园</strong>
-                  <span>可视化学习设置</span>
-                </div>
-              </button>
-              <button
-                type="button"
-                className="oc-set-card"
-                onClick={() => onOpenOutdoor('work')}
-              >
-                <img src={assetUrl('/qp-icons/official/work_coin.png')} alt="" />
-                <div>
-                  <strong>职业小镇</strong>
-                  <span>可视化打工设置</span>
-                </div>
-              </button>
-            </div>
-          ) : null}
           {onOnboarding ? (
             <section className="set-sec">
               <h3>使用帮助</h3>
@@ -730,7 +711,19 @@ export function SettingsPage({
                     // <button>，再嵌 button 不合法；点进分组后分节标题上的 NEW 才是"已读"入口
                     const fresh = wn.inGroup(it.id)
                     return (
-                      <button className="set-menu-row" type="button" key={it.id} onClick={() => onOpen(it.id)}>
+                      <button
+                        className="set-menu-row"
+                        type="button"
+                        key={it.id}
+                        onClick={() => {
+                          if ((it.id === 'school' || it.id === 'work') && onOpenOutdoor) {
+                            for (const entry of fresh) wn.dismiss(entry)
+                            onOpenOutdoor(it.id)
+                            return
+                          }
+                          onOpen(it.id)
+                        }}
+                      >
                         <span className="set-menu-main">
                           <span className="set-menu-label">
                             {it.title}

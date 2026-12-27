@@ -5,14 +5,17 @@ import { wanExact } from '../lib/format'
 import { showToast } from '../lib/toast'
 import {
   LINES,
+  LINE_ALIAS,
   TIERS,
   ascensionRows,
   careerIcon,
   cellAt,
   conditionText,
   attrIcon,
+  modalStarIcon,
   placeholderIcon,
   resolveStates,
+  starIcon,
   type CellState,
   type Trio,
 } from '../lib/career-tree'
@@ -36,10 +39,12 @@ export interface TreeProps {
   attrs: Trio
   /** 见习解锁记录（键名可能是「法师」） */
   treeLines: Record<string, { unlocked?: boolean; name?: string }>
-  /** 逐级记录（可能为空：哨兵暂时只记见习） */
-  treeTiers: Record<string, Record<string, { unlocked?: boolean; name?: string }>>
+  /** 逐级记录（含解锁态与亮星数） */
+  treeTiers: Record<string, Record<string, { unlocked?: boolean; name?: string; stars_lit?: number }>>
   /** 已展示的线 + 职业名 */
   equipped: { line: string; name: string } | null
+  /** 哨兵动态抠取的新解锁彩色图标键名（如 ['6_3']） */
+  dynamicOnIcons?: string[]
   gates: { points: number; coins: number; jrGrad: boolean; midGrad: boolean }
   /** 点「展示」时回调（真机上要出门才能改，这里只做本地提示） */
   onEquip?: (line: string, name: string) => void
@@ -72,13 +77,14 @@ export interface TreeProps {
  *     JS 没跑起来时（首帧/禁用 JS）用兜底值，两者要一致。
  */
 const CAL = {
-  // [屏宽, col, node, row] —— node 是**图标盒**边长（不是六边形本体）
-  p1: [360, 83.0, 69.1, 120.0] as const,
-  p2: [420, 92.0, 73.6, 134.0] as const,
+  // [屏宽, col, node, row] —— 全部 career PNG 已紧裁掉上下透明留白（204x204），
+  // node 现在就是六边形真实可见高度（420 屏实测 55~56pt，360 屏 52pt）。
+  p1: [360, 83.0, 52.0, 120.0] as const,
+  p2: [420, 92.0, 56.0, 134.0] as const,
 }
 const CLAMP = {
   col: [62, 118] as const,
-  node: [58, 90] as const,
+  node: [44, 76] as const,
   row: [92, 172] as const,
 }
 const lerp = (a: number, b: number, t: number): number => a + (b - a) * t
@@ -174,8 +180,9 @@ interface Popup {
   tier: number
 }
 
-export function CareerTree({ attrs, treeLines, treeTiers, equipped, gates }: TreeProps) {
+export function CareerTree({ attrs, treeLines, treeTiers, equipped, dynamicOnIcons, gates }: TreeProps) {
   const [popup, setPopup] = useState<Popup | null>(null)
+  const dynamicOnSet = useMemo(() => new Set(dynamicOnIcons ?? []), [dynamicOnIcons])
   const pageRef = useCareerMetrics()
   const scrollRef = useRef<HTMLDivElement>(null)
   /** 桌面端「按住拖动」横向滑动。
@@ -356,28 +363,38 @@ export function CareerTree({ attrs, treeLines, treeTiers, equipped, gates }: Tre
         >
           <div className="ct-grid">
             {LINES.map((lineName, li) => {
-              // 该列已解锁的级数 ≥2 → 整列金线（官方：只有武术家 4 级属于这种）
-              const lineLit =
-                (states[li] ?? []).filter((v) => v === 'unlocked' || v === 'equipped').length >= 2
+              const isLit = (s: CellState | undefined) => s === 'unlocked' || s === 'equipped'
+              const aliasKey = Object.keys(LINE_ALIAS).find((k) => LINE_ALIAS[k] === lineName)
+              const lineTierRec = treeTiers[lineName] ?? (aliasKey ? treeTiers[aliasKey] : undefined) ?? {}
               return (
               <div className="ct-line" key={lineName}>
                 <div className="ct-linehead">{lineName}</div>
                 {TIERS.map((tierName, ti) => {
                   const st: CellState = states[li]?.[ti] ?? 'empty'
+                  const nextSt: CellState | undefined = states[li]?.[ti + 1]
                   const def = cellAt(li, ti)
-                  // **金连线只在「该列多级解锁」时出现**（官方逐像素统计）：
-                  //   武术家 4 级解锁 → 金像素 188 个，范围 286~548（真连线）
-                  //   画家   1 级解锁 → 金像素 100 个，但范围 224~286 —— 那是
-                  //          「已展示」的金色外发光，**不是连线**
-                  //   其余 6 条单级解锁的列 → 0 个金像素
-                  // 所以判据是 `lineLit`（整列 ≥2 级解锁），不是单格状态。
-                  const lit = lineLit
+                  const recTier = lineTierRec[String(ti)]
+                  // 单元格彩色态按「这一格自身是否已解锁/已展示/已现世带锁」决定
+                  const iconColored = isLit(st) || st === 'lockedKnown'
+                  // 下方竖线只在「当前格与下一格都已解锁」时亮金（与官方一致：高级→大师未解锁时为灰线）。
+                  const segLit = isLit(st) && isLit(nextSt)
+                  // 亮星数：优先哨兵实测 stars_lit；尚未测到时若下一级已解锁说明本级必满星。
+                  const showStars = st !== 'empty' && st !== 'placeholder' && def.stars > 0
+                  const rawStars = recTier?.stars_lit
+                  const starsLit =
+                    typeof rawStars === 'number'
+                      ? Math.max(0, Math.min(def.stars, rawStars))
+                      : isLit(st) && isLit(nextSt)
+                        ? def.stars
+                        : 0
                   return (
                     <div
                       className="ct-cell"
                       key={tierName}
-                      data-lit={lit ? '1' : '0'}
+                      data-lit={segLit ? '1' : '0'}
                       data-empty={st === 'empty' ? '1' : '0'}
+                      data-next-empty={nextSt === 'empty' ? '1' : '0'}
+                      data-stars={showStars ? '1' : '0'}
                       data-last={ti === TIERS.length - 1 ? '1' : '0'}
                     >
                       {st !== 'empty' ? (
@@ -395,7 +412,7 @@ export function CareerTree({ attrs, treeLines, treeTiers, equipped, gates }: Tre
                             <img src={placeholderIcon()} alt="" />
                           ) : (
                             <>
-                              <img src={careerIcon(li, ti, lit)} alt="" />
+                              <img src={careerIcon(li, ti, iconColored, dynamicOnSet)} alt="" />
                               {/* 「已现世但未解锁」：官方在彩色图上叠一个半透明暗圆 + 白锁。
                                   实测圆直径约为六边形的 58%（六边形 165px、圆 95px 左右）。 */}
                               {st === 'lockedKnown' ? <span className="ct-lock" /> : null}
@@ -408,9 +425,25 @@ export function CareerTree({ attrs, treeLines, treeTiers, equipped, gates }: Tre
                           className="ct-plate"
                           data-on={st === 'equipped' ? '1' : '0'}
                           data-lock={st === 'locked' ? '1' : '0'}
-                          style={st === 'placeholder' ? { opacity: 0.75 } : undefined}
+                          data-ph={st === 'placeholder' ? '1' : '0'}
                         >
                           {st === 'placeholder' ? '???' : def.name}
+                        </div>
+                      ) : null}
+                      {showStars ? (
+                        <div className="ct-cell-stars" aria-label={`星级 ${starsLit}/${def.stars}`}>
+                          {Array.from({ length: def.stars }, (_, si) => {
+                            const on = si < starsLit
+                            return (
+                              <img
+                                key={si}
+                                className={on ? 'ct-cell-star on' : 'ct-cell-star'}
+                                src={starIcon(on)}
+                                alt=""
+                                aria-hidden="true"
+                              />
+                            )
+                          })}
                         </div>
                       ) : null}
                     </div>
@@ -478,9 +511,13 @@ function CareerPopup({
         <h2 className="ct-card-name">{def.name}</h2>
         <div className="ct-stars">
           {Array.from({ length: 5 }, (_, i) => (
-            <span key={i} className={i < def.stars ? 'on' : ''}>
-              ★
-            </span>
+            <img
+              key={i}
+              className={i < def.stars ? 'ct-modal-star on' : 'ct-modal-star'}
+              src={modalStarIcon(i < def.stars)}
+              alt=""
+              aria-hidden="true"
+            />
           ))}
         </div>
 

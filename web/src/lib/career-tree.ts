@@ -258,7 +258,7 @@ export function cellAt(line: number, tier: number): CareerCellDef {
  * 每次全新 profile）一直是对的，手机上一直显示第一版被裁切的旧图，
  * 看起来像"响应式坏了"。同 `lib/icons.ts` 的 ICON_VER 一个道理，只是图标目录不同。
  */
-export const CAREER_ICON_VER = '14'
+export const CAREER_ICON_VER = '19'
 
 /**
  * 图标路径。两套素材：
@@ -295,6 +295,8 @@ const OFFICIAL_ON = new Set([
   '5_2', // 武术家·中级 弯刀
   '5_3', // 武术家·高级 八卦盘
   '6_0', // 梦境旅人·见习 浅色水晶球
+  '6_1', // 梦境旅人·初级 入梦旅人（星空水晶球）
+  '6_2', // 梦境旅人·中级 织梦者（金梭）
   '7_0', // 大明星·见习 麦克风
 ])
 
@@ -328,10 +330,23 @@ export const attrIcon = (kind: 'str' | 'int' | 'cha'): string =>
 export const placeholderIcon = (): string =>
   assetUrl(`/qp-icons/career/placeholder.png?v=${CAREER_ICON_VER}`)
 
-export const careerIcon = (line: number, tier: number, unlocked = false): string => {
+/** 矩阵格下方星级图标：从官方职业树实测图多帧对齐抠取的暖橙立体星 / 镂空金边星（70×64 零上下留白）。 */
+export const starIcon = (on: boolean): string =>
+  assetUrl(`/qp-icons/career/${on ? 'star_on' : 'star_off'}.png?v=${CAREER_ICON_VER}`)
+
+/** 详情弹窗星级图标：官方 Kuikly `ai_pet_job` 原生 CDN 资源（48×48）。 */
+export const modalStarIcon = (on: boolean): string =>
+  assetUrl(`/qp-icons/career/${on ? 'modal_star_on' : 'modal_star_off'}.png?v=${CAREER_ICON_VER}`)
+
+export const careerIcon = (
+  line: number,
+  tier: number,
+  unlocked = false,
+  dynamicOn?: ReadonlySet<string>,
+): string => {
   const key = `${line}_${tier}`
   let dir = 'career'
-  if (unlocked && OFFICIAL_ON.has(key)) dir = 'career/on'
+  if (unlocked && (OFFICIAL_ON.has(key) || dynamicOn?.has(key))) dir = 'career/on'
   else if (OFFICIAL_OFF.has(key)) dir = 'career/off'
   return assetUrl(`/qp-icons/${dir}/${key}.png?v=${CAREER_ICON_VER}`)
 }

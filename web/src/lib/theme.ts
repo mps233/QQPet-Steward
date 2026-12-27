@@ -27,11 +27,11 @@ export const THEME_LABEL: Record<ThemePref, string> = {
   dark: '深色',
 }
 
-/** 圆钮图标：三种偏好各一张（放在 ctrl/ 下，与 play/stop/refresh 同一画风）。 */
+/** 圆钮图标：三种偏好各一张（QQ 宠物 2.5D 轻立体风格 PNG）。 */
 export const THEME_ICON: Record<ThemePref, string> = {
-  system: '/qp-icons/ctrl/theme-system.svg',
-  light: '/qp-icons/ctrl/theme-light.svg',
-  dark: '/qp-icons/ctrl/theme-dark.svg',
+  system: '/qp-icons/ctrl/theme-system.png',
+  light: '/qp-icons/ctrl/theme-light.png',
+  dark: '/qp-icons/ctrl/theme-dark.png',
 }
 
 export function isThemePref(v: unknown): v is ThemePref {

@@ -25,7 +25,7 @@ from datetime import datetime
 from pathlib import Path
 
 from .attr_parse import parse_attr
-from .config import PROJECT_ROOT
+from .config import PROJECT_ROOT, resource_path
 from .jsonio import write_json
 from .ocr import ocr_fullscreen
 from .progress import log as _log
@@ -35,6 +35,7 @@ RUNS = PROJECT_ROOT / 'runs'
 PLAN_FILE = RUNS / 'career_plan.json'
 UNLOCK_FILE = RUNS / 'career_unlock.json'
 LAST_TREE_SHOT = RUNS / 'career_tree_last.png'
+DYNAMIC_ON_DIR = RUNS / 'career_icons_on'
 
 TARGETS_DEFAULT = ('武术家', '梦境旅人', '大明星')
 # 树页 8 列顺序（左→右）：状态一律以职业树实测为准——数字阈值只是粗略近似，
@@ -290,6 +291,58 @@ def classify_cell(img, cx: float, cy: float, radius: float = 0.038) -> str:
     return 'unlocked'
 
 
+# 每级最大星数（见习 2 / 初级 3 / 中级 4 / 高级 5；大师未投放无星）
+TIER_MAX_STARS = (2, 3, 4, 5, 0)
+# 亮星行中心相对六边形中心的纵向偏移（1080x2412 实测 +206px = +0.0854h）
+STAR_ROW_Y_OFFSET = 0.0854
+
+
+def count_lit_stars(img, cx: float, cy: float, max_stars: int) -> int:
+    """从职业树截图数出某一格下方亮起的暖金星数量（0..max_stars）。
+
+    2026-12 新版职业树在名字牌下方新增了星级行（见习2/初级3/中级4/高级5星），
+    亮星为饱满暖橙金（R>210, 110<G<215, B<95），空星为低饱和暖棕描边。
+    """
+    if max_stars <= 0:
+        return 0
+    try:
+        import numpy as np
+    except Exception:
+        return 0
+    a = np.asarray(img)
+    if a.ndim != 3 or a.shape[2] < 3:
+        return 0
+    h, w, _ = a.shape
+    sy = int(round(cy + STAR_ROW_Y_OFFSET * h))
+    ry = max(8, int(round(h * 0.008)))
+    rx = max(40, int(round(w * 0.072)))
+    y0, y1 = max(0, sy - ry), min(h, sy + ry)
+    x0, x1 = max(0, int(round(cx)) - rx), min(w, int(round(cx)) + rx)
+    if y1 <= y0 or x1 <= x0:
+        return 0
+    patch = a[y0:y1, x0:x1]
+    sm = (patch[:, :, 0] > 210) & (patch[:, :, 1] > 110) & (patch[:, :, 1] < 215) & (patch[:, :, 2] < 95)
+    col_hits = sm.sum(axis=0) >= 3
+    xs = np.where(col_hits)[0]
+    if xs.size == 0:
+        return 0
+    # 合并间隔 <= 3px 的像素为一颗星，并过滤掉 < 6px 的杂点
+    min_w = max(6, int(round(w * 0.011)))
+    clusters = 0
+    c0 = int(xs[0])
+    prev = int(xs[0])
+    for x in xs[1:]:
+        xi = int(x)
+        if xi - prev > 3:
+            if prev - c0 + 1 >= min_w:
+                clusters += 1
+            c0 = xi
+        prev = xi
+    if prev - c0 + 1 >= min_w:
+        clusters += 1
+    return min(max_stars, clusters)
+
+
 def read_tree_grid(img, col_centers=TREE_COL_CENTERS,
                    row_centers=TREE_ROW_CENTERS) -> list[list[str]]:
     """读一屏的格子状态矩阵：`[[line0_tier0..tier4], ...]`（每列一条线，4 列）。"""
@@ -301,6 +354,88 @@ def read_tree_grid(img, col_centers=TREE_COL_CENTERS,
             col.append(classify_cell(img, cf * w, rf * h))
         out.append(col)
     return out
+
+
+_HEX_ALPHA_CACHE = None
+
+
+def _hex_alpha_mask():
+    """加载官方 228x228 彩色六边形 alpha 掩膜（供动态抠取新解锁职业图标用）。"""
+    global _HEX_ALPHA_CACHE
+    if _HEX_ALPHA_CACHE is not None:
+        return _HEX_ALPHA_CACHE
+    try:
+        import numpy as np
+        from PIL import Image
+        ref = resource_path('static/qp-icons/career/on/6_0.png')
+        if ref.is_file():
+            _HEX_ALPHA_CACHE = np.asarray(Image.open(ref).convert('RGBA'))[:, :, 3].copy()
+            return _HEX_ALPHA_CACHE
+    except Exception:
+        pass
+    return None
+
+
+def capture_unlocked_icon(img, line_name: str, tier: int, cx: float, cy: float) -> bool:
+    """将哨兵新发现的已解锁彩色职业六边形自动抠存到 runs/career_icons_on/<li_ti>.png。
+
+    只在包内 `static/qp-icons/career/on/` 与 `runs/career_icons_on/` 均无该图时触发，
+    保证未来解锁任意未收录的彩色职业格都能自动点亮、不再落回灰图。
+    """
+    if line_name not in ALL_LINES or not (0 <= tier <= 4):
+        return False
+    li = ALL_LINES.index(line_name)
+    key = f'{li}_{tier}'
+    if resource_path(f'static/qp-icons/career/on/{key}.png').is_file():
+        return False
+    dest = DYNAMIC_ON_DIR / f'{key}.png'
+    if dest.is_file():
+        return False
+    try:
+        import numpy as np
+        from PIL import Image
+        alpha_hex = _hex_alpha_mask()
+        if alpha_hex is None:
+            return False
+        pil = img if isinstance(img, Image.Image) else Image.fromarray(np.asarray(img))
+        pil = pil.convert('RGB')
+        w, h = pil.size
+        # 1080 宽下六边形本体渲染约 160px（已裁去源图外圈透明留白，对齐 204x204 紧裁掩膜）
+        tw = max(44, int(round(w * (160.0 / 1080.0))))
+        half = tw // 2
+        if cx - half < 4 or cx + half > w - 4 or cy - half < 4 or cy + half > h - 4:
+            return False  # 边缘被裁切的不抓，等它在完整屏里出现再抓
+        ah, aw = alpha_hex.shape[:2]
+        ring = (
+            ((alpha_hex > 200) & (np.roll(alpha_hex, 2, axis=0) < 128))
+            | ((alpha_hex > 200) & (np.roll(alpha_hex, -2, axis=0) < 128))
+            | ((alpha_hex > 200) & (np.roll(alpha_hex, 2, axis=1) < 128))
+            | ((alpha_hex > 200) & (np.roll(alpha_hex, -2, axis=1) < 128))
+        )
+        base_x, base_y = int(round(cx - half)), int(round(cy - half))
+        best = None
+        for dy in range(-4, 5, 2):
+            for dx in range(-4, 5, 2):
+                x0, y0 = base_x + dx, base_y + dy
+                if x0 < 0 or y0 < 0 or x0 + tw > w or y0 + tw > h:
+                    continue
+                patch = pil.crop((x0, y0, x0 + tw, y0 + tw)).resize((aw, ah), Image.Resampling.LANCZOS)
+                pa = np.asarray(patch, dtype=np.float32)
+                rim = pa[ring]
+                sat = rim.max(axis=1) - rim.min(axis=1)
+                score = float((sat > 70).mean()) + float(sat.mean()) / 1000.0
+                if best is None or score > best[0]:
+                    best = (score, pa)
+        if best is None or best[0] < 0.45:
+            return False
+        DYNAMIC_ON_DIR.mkdir(parents=True, exist_ok=True)
+        out = Image.fromarray(np.dstack([best[1].astype(np.uint8), alpha_hex]), 'RGBA')
+        tmp = dest.with_suffix('.tmp.png')
+        out.save(tmp, optimize=True)
+        tmp.replace(dest)
+        return True
+    except Exception:
+        return False
 
 
 # ---------------------------------------------------------------- 写盘
@@ -517,8 +652,9 @@ def check_career_tree(scen, targets=None, log=None) -> dict:
         # ---- 逐格实测（8 线 × 5 级）----
         # 之前只记「见习一级 + 每线是否解锁」，其余级别靠**手填的属性**推算，
         # 结果跟游戏里对不上（用户实报：明明解锁了显示灰色）。
-        # 这里直接对每屏截图做颜色分类，把 40 格的真实状态全记下来。
+        # 这里直接对每屏截图做颜色分类，把 40 格的真实状态和亮星数全记下来。
         tier_states: dict[str, dict[str, str]] = {}
+        tier_stars: dict[str, dict[str, int]] = {}
         try:
             # **逐屏各自配对**：view_imgs[i] 对应 views[i] 那次 OCR。
             # 之前把所有屏的列头混在一个 dict 里再排序，三屏的列头叠在一起，
@@ -540,11 +676,21 @@ def check_career_tree(scen, targets=None, log=None) -> dict:
                 for ci, ln in enumerate(ordered):
                     if ci >= len(grid):
                         break
-                    cells = grid[ci]
+                    vh, vw = (vimg.shape[0], vimg.shape[1]) if hasattr(vimg, 'shape') else (vimg.size[1], vimg.size[0])
+                    col_x = float(hdrs_now.get(ln, TREE_COL_CENTERS[ci] * vw))
                     rec = tier_states.setdefault(ln, {})
-                    for ti, cell in enumerate(cells):
+                    srec = tier_stars.setdefault(ln, {})
+                    for ti, rf in enumerate(TREE_ROW_CENTERS):
+                        row_y = rf * vh
+                        cell = classify_cell(vimg, col_x, row_y)
                         if cell == 'blank':
                             continue      # 空/占位不写
+                        if cell == 'unlocked':
+                            capture_unlocked_icon(vimg, ln, ti, col_x, row_y)
+                        max_st = TIER_MAX_STARS[ti] if ti < len(TIER_MAX_STARS) else 0
+                        if max_st > 0:
+                            lit_n = count_lit_stars(vimg, col_x, row_y, max_st)
+                            srec[str(ti)] = max(srec.get(str(ti), 0), lit_n)
                         st = 'unlocked' if cell == 'unlocked' else 'locked'
                         # unlocked 永久：一旦是 unlocked 不再降级
                         if rec.get(str(ti)) == 'unlocked':
@@ -608,13 +754,19 @@ def check_career_tree(scen, targets=None, log=None) -> dict:
                         # 兼容两种历史形态：dict{'unlocked':bool} 或裸字符串
                         if isinstance(prev_rec, dict):
                             prev = bool(prev_rec.get('unlocked'))
+                            prev_stars = int(prev_rec.get('stars_lit') or 0)
                         else:
                             prev = prev_rec == 'unlocked'
-                        old[ti] = {
+                            prev_stars = 0
+                        cur_stars = (tier_stars.get(ln) or {}).get(ti, 0)
+                        entry = {
                             # 解锁永久：历史 true 不会被一次误读覆盖
                             'unlocked': prev or st == 'unlocked',
                             'at': now_s,
                         }
+                        if max(prev_stars, cur_stars) > 0 or ti in (tier_stars.get(ln) or {}):
+                            entry['stars_lit'] = max(prev_stars, cur_stars)
+                        old[ti] = entry
                     old_tiers[ln] = old
                 udata['tiers'] = old_tiers
                 save_unlock_data(udata)

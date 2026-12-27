@@ -14,11 +14,12 @@ export { RANDOM_KEY }
 
 /** 背景图版本号：**换图后必须 +1**。`/qp-icons/*` 走 `Cache-Control: max-age=3600`，
  *  同名覆盖时浏览器一小时内仍显示旧图（踩过：素材已更新、页面还是旧的）。
+ *  10 = 新增「雪落冬青」圣诞灵动背景（pack76），「浪花泡泡鱼」（pack46）升级为灵动背景（日/夜循环 mp4）。
  *  9 = 「奇遇嘉年华」「魔女杂货铺」补上官方夜版（carnival/witchshop-night + 两个 loop.mp4）。
  *  8 = 新增「奇遇嘉年华」「魔女杂货铺」两套灵动背景（pack70 / pack71）。
  *  7 = 新增「木屋奇遇」「梦幻糖果」两套家居背景（pack73 / pack72）。
  *  6 = 新增「花田诗意」动态背景（huatian-day/night + 两个 loop.mp4）。 */
-export const BG_VER = '9'
+export const BG_VER = '10'
 
 export interface SceneInfo {
   name: string
@@ -41,6 +42,16 @@ export const SCENE_INFO: Record<string, SceneInfo> = {
   // SCENE_INFO 里，旧 localStorage 里留下的 'store' 会自动回落到「随机」，不会白屏。
   // 图片文件仍在磁盘上，随时可加回来。
   // 官方「装扮 → 背景」20 款（大体照官方页面顺序，最新上新的两套钉在最前方便找）
+  // 「雪落冬青」（pack76，2026-12 圣诞 S 级灵动背景，日间极光 + 夜间圣诞老人满月动画）。
+  'home-xueluo': {
+    name: '雪落冬青',
+    file: 'xueluo-day',
+    dark: 'xueluo-night',
+    sb: '#53ACDA',
+    sbDark: '#2A468D',
+    video: 'xueluo-day-loop',
+    videoDark: 'xueluo-night-loop',
+  },
   // 「奇遇嘉年华」「魔女杂货铺」是 2026-10-30 新上的两套**灵动背景**（背景 id 70 / 71，
   // 列表带 S 徽标、抽奖获得）。夜版是官方真做的两套夜场景（烟花/月光），不是调暗；
   // **夜版子包只有 QQ 处于夜间模式时点卡片才会下发**（切日间模式点只下白天包）——
@@ -82,7 +93,15 @@ export const SCENE_INFO: Record<string, SceneInfo> = {
   'home-yueer': { name: '月儿圆圆', file: 'home-yueer', dark: 'home-yueer-dark', sb: '#E0BA96', sbDark: '#252C46' },
   'home-sunset': { name: '朝朝落霞', file: 'home-sunset', dark: 'home-sunset-dark', sb: '#E9EEFD', sbDark: '#B7ADB8' },
   'home-starry': { name: '夕夕星河', file: 'home-starry', dark: 'home-starry-dark', sb: '#E6ECFE', sbDark: '#BFB0B7' },
-  'home-ocean': { name: '浪花泡泡鱼', file: 'home-ocean', dark: 'home-ocean-dark', sb: '#B2E1FB', sbDark: '#5F8FB8' },
+  'home-ocean': {
+    name: '浪花泡泡鱼',
+    file: 'ocean-day',
+    dark: 'ocean-night',
+    sb: '#B2E1FB',
+    sbDark: '#5F8FB8',
+    video: 'ocean-day-loop',
+    videoDark: 'ocean-night-loop',
+  },
   'home-nordic': { name: '简约星阁', file: 'home-nordic', dark: 'home-nordic-dark', sb: '#A9AAB5', sbDark: '#C5BAB3' },
   'home-coast': { name: '意式海岸', file: 'home-coast', dark: 'home-coast-dark', sb: '#EFE4E2', sbDark: '#D7BBA1' },
   'home-geo': { name: '撞色几何', file: 'home-geo', dark: 'home-geo-dark', sb: '#F7D374', sbDark: '#D4A976' },
