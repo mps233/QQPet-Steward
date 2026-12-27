@@ -36,6 +36,12 @@ from datetime import datetime, timedelta
 from src.ad_bonus import REWARD_DISMISS_KEY, REWARD_KEY, watch_ad
 from src.locators import ocr_screen
 from src.progress import log
+from src.qq_share import (
+    find_return_to_pet,
+    find_share_reward_dismiss,
+    iter_xml_nodes,
+    pick_and_send_qq_share,
+)
 from src.scenario import DeviceScenario, TaskDeferred
 
 # 等衣橱页渲染出「道具」页签的时间（慢设备/首次打开可能 2~3 秒）
@@ -56,10 +62,265 @@ AD_APPEAR_WAIT = 8
 # 用 TaskDeferred 让路，**不抛失败**——否则会走"回主页面重试 → 重启设备恢复"，
 # 为一次广告网络抖动重启手机不值得。页面打不开这类导航问题仍然抛异常走恢复链路。
 RETRY_MINUTES = 30
+# 每日分享弹窗等待与分享后等待按钮变「领取」的轮询次数（每次 1 秒）
+DAILY_SHARE_DIALOG_WAIT = 5
+DAILY_SHARE_PICKER_WAIT = 5
+DAILY_SHARE_CLAIM_WAIT = 8
+DAILY_SHARE_REWARD_WAIT = 6
 
 
 class DailyGiftScenario(DeviceScenario):
-    """主页面 → 装扮 → 道具 → 领免费礼包 + 看广告礼包。"""
+    """主页面 → 每日分享（可选）+ 装扮 → 道具 → 领免费礼包 + 看广告礼包。"""
+
+    # ---- 每日分享（左侧第 2 个橙色纸飞机「分享」按钮）----
+
+    @staticmethod
+    def _find_daily_share_entry(xml: str, w: int, h: int) -> tuple[int, int] | None:
+        """找主页面左侧第 2 个「分享」按钮（pet_home.apk a8/d.java：content-desc="分享" 或 "分享，…"）。"""
+        for _node, _text, desc, (x1, y1, x2, y2) in iter_xml_nodes(xml):
+            if not desc:
+                continue
+            if desc == '分享' or desc.startswith('分享，') or desc.startswith('分享,'):
+                cx, cy = (x1 + x2) // 2, (y1 + y2) // 2
+                if cx < w * 0.25 and h * 0.06 <= cy <= h * 0.42 and (x2 - x1) < w * 0.25:
+                    return (cx, cy)
+        return None
+
+    @staticmethod
+    def _find_daily_share_button(
+        xml: str, w: int, h: int,
+    ) -> tuple[str, tuple[int, int], tuple[int, int, int, int], str] | None:
+        """在每日分享弹窗（DailyShareDialog）里找底部主按钮。
+
+        pet_home.apk m7/i0.java：
+          - 状态 0（可分享领奖）：蓝色「分享」按钮 + 右上角红点；
+          - 状态 1（已分享待领奖）：橙黄色「领取」按钮 + 右上角红点；
+          - 状态 2（今日已领过）：蓝色「分享」按钮 + 无红点（或服务端文案含「已领」/「明日」）。
+        返回 (kind, (cx, cy), bounds, label)，其中 kind 为 'claim' / 'share' / 'done'。
+        """
+        candidate = None
+        for _node, text, desc, bounds in iter_xml_nodes(xml):
+            x1, y1, x2, y2 = bounds
+            cx, cy = (x1 + x2) // 2, (y1 + y2) // 2
+            # 排除主页面左侧小圆钮（cx < 0.25w 且 cy < 0.42h）与极小文字节点
+            if cy < h * 0.35 or (cx < w * 0.25 and cy < h * 0.45):
+                continue
+            if (x2 - x1) < w * 0.10 or (y2 - y1) < h * 0.025:
+                continue
+            for raw in (desc, text):
+                s = raw.strip()
+                if not s or len(s) > 16:
+                    continue
+                if '已领' in s or '明日' in s:
+                    return ('done', (cx, cy), bounds, s)
+                if s == '领取' or ('领取' in s and '分享' not in s):
+                    return ('claim', (cx, cy), bounds, s)
+                if s == '分享' or (s.startswith('去分享') or s.startswith('立即分享')):
+                    candidate = candidate or ('share', (cx, cy), bounds, s)
+        return candidate
+
+    @staticmethod
+    def _button_has_red_dot(screen, bounds: tuple[int, int, int, int]) -> bool:
+        """检测每日分享主按钮右上角是否有官方红点（#FF6E30，pet_home.apk m7/x.java）。
+
+        蓝色「分享」按钮底色为 #0099FF（R≈0, B≈255），红点 #FF6E30（R≈255, G≈110, B≈48）
+        在右上角对比度极高，可无歧义区分「未领（有红点）」与「今日已领完（无红点）」。
+        """
+        if screen is None:
+            return True
+        sh, sw = screen.shape[:2]
+        x1, y1, x2, y2 = bounds
+        bh = max(1, y2 - y1)
+        ry1 = max(0, y1 - 10)
+        ry2 = min(sh, y1 + int(bh * 0.65))
+        rx1 = max(0, x2 - int(bh * 0.70))
+        rx2 = min(sw, x2 + 10)
+        if ry2 <= ry1 or rx2 <= rx1:
+            return False
+        patch = screen[ry1:ry2, rx1:rx2]
+        r = patch[:, :, 0].astype(int)
+        g = patch[:, :, 1].astype(int)
+        b = patch[:, :, 2].astype(int)
+        red_pixels = int(((r >= 205) & (g <= 165) & (b <= 115) & ((r - b) >= 105)).sum())
+        return red_pixels >= 20
+
+    @staticmethod
+    def _is_orange_claim_button(screen, bounds: tuple[int, int, int, int]) -> bool:
+        """兜底色判：橙黄色「领取」按钮（#EBB60D -> #F09D00）vs 蓝色「分享」按钮（#0099FF）。"""
+        if screen is None:
+            return False
+        sh, sw = screen.shape[:2]
+        x1, y1, x2, y2 = bounds
+        mx1 = max(0, x1 + (x2 - x1) // 4)
+        mx2 = min(sw, x2 - (x2 - x1) // 4)
+        my1 = max(0, y1 + (y2 - y1) // 4)
+        my2 = min(sh, y2 - (y2 - y1) // 4)
+        if my2 <= my1 or mx2 <= mx1:
+            return False
+        patch = screen[my1:my2, mx1:mx2]
+        r_med = float(patch[:, :, 0].mean())
+        g_med = float(patch[:, :, 1].mean())
+        b_med = float(patch[:, :, 2].mean())
+        return r_med >= 190 and g_med >= 120 and b_med <= 110
+
+    def _dismiss_daily_share_dialog(self) -> None:
+        """关闭每日分享弹窗（pet_home.apk m7/l0.java：底部 30dp「关闭」圆钮）。"""
+        for _ in range(2):
+            xml = self.dev.d.dump_hierarchy()
+            dismiss_pt = find_share_reward_dismiss(xml)
+            if dismiss_pt is not None:
+                self.click(*dismiss_pt)
+                time.sleep(0.8)
+                continue
+            close_pt = None
+            for _node, _text, desc, (x1, y1, x2, y2) in iter_xml_nodes(xml):
+                if desc == '关闭' and (x2 - x1) < 250 and (y2 - y1) < 250:
+                    close_pt = ((x1 + x2) // 2, (y1 + y2) // 2)
+                    break
+            if close_pt is not None:
+                log(f'每日福利: 关闭每日分享弹窗 ({close_pt[0]}, {close_pt[1]})')
+                self.click(*close_pt)
+                time.sleep(0.8)
+                return
+            w, h = self.dev.window_size()
+            if self._find_daily_share_button(xml, w, h) is None:
+                return
+            self.go_back()
+            time.sleep(0.8)
+
+    def _do_daily_share(self) -> None:
+        """执行每日分享领金币（左侧第 2 个橙色纸飞机「分享」按钮）。
+
+        流程：
+          1. 找主页面左侧「分享」按钮并点开 DailyShareDialog；
+          2. 读底部主按钮状态：
+             - 蓝色无红点 / 含「已领」→ 今天已领过，关闭弹窗跳过；
+             - 橙色「领取」→ 已分享待领奖，直接点领取；
+             - 蓝色有红点「分享」→ 调公共 QQ 选人链路分享给配置对象 → 等按钮变「领取」；
+          3. 点「领取」→ 关「点击空白处退出」奖励弹窗 → 关每日分享弹窗。
+        """
+        ds = getattr(self.cfg, 'daily_share', None)
+        if not ds or not ds.enabled:
+            return
+        gb = getattr(self.cfg, 'gift_bag', None)
+        target = ((ds.share_target or '') or (gb.share_target if gb else '') or '').strip()
+
+        w, h = self.dev.window_size()
+        xml = self.dev.d.dump_hierarchy()
+        entry = self._find_daily_share_entry(xml, w, h)
+        if entry is None:
+            log('每日福利: 主页面未找到左侧「分享」入口，跳过每日分享')
+            return
+
+        log(f'每日福利: 点击左侧「分享」入口 ({entry[0]}, {entry[1]})')
+        self.click(*entry)
+
+        # 等每日分享弹窗渲染出底部主按钮
+        btn_info = None
+        for _ in range(DAILY_SHARE_DIALOG_WAIT):
+            time.sleep(1.0)
+            xml = self.dev.d.dump_hierarchy()
+            btn_info = self._find_daily_share_button(xml, w, h)
+            if btn_info is not None:
+                break
+        if btn_info is None:
+            log('每日福利: 点击「分享」后未出现每日分享弹窗，跳过')
+            self._dismiss_daily_share_dialog()
+            return
+
+        try:
+            kind, btn_pt, btn_bounds, label = btn_info
+            screen = self.screen()
+            if kind == 'share' and self._is_orange_claim_button(screen, btn_bounds):
+                kind = 'claim'
+
+            if kind == 'done':
+                log('每日福利: 每日分享今日已领过，跳过')
+                return
+
+            if kind == 'share':
+                if not self._button_has_red_dot(screen, btn_bounds):
+                    log('每日福利: 每日分享按钮无红点（今日奖励已领过），跳过')
+                    return
+                if not target:
+                    log('每日福利: 已开「每日分享领金币」但未配置分享对象（请填每日分享或福袋的分享对象），跳过')
+                    return
+
+                log(f'每日福利: 点击每日分享弹窗「{label}」({btn_pt[0]}, {btn_pt[1]})，准备分享给「{target}」')
+                self.click(*btn_pt)
+
+                # 等 QQ 选人页弹出（弹窗按钮消失）
+                opened = False
+                for _ in range(DAILY_SHARE_PICKER_WAIT):
+                    time.sleep(1.0)
+                    xml = self.dev.d.dump_hierarchy()
+                    if self._find_daily_share_button(xml, w, h) is None:
+                        opened = True
+                        break
+                if not opened:
+                    log('每日福利: 点击「分享」后未拉起 QQ 选人页，跳过每日分享')
+                    return
+
+                def _is_back(cur_xml: str) -> bool:
+                    return (
+                        self._find_daily_share_button(cur_xml, w, h) is not None
+                        or self._find_daily_share_entry(cur_xml, w, h) is not None
+                    )
+
+                sent, _early = pick_and_send_qq_share(
+                    self,
+                    xml,
+                    target,
+                    log_prefix='每日福利: 每日分享 ',
+                    is_back_fn=_is_back,
+                    sleep_fn=time.sleep,
+                )
+                if not sent:
+                    return
+
+                # 分享发送后等回到每日分享弹窗，按钮翻成「领取」（或直接弹奖励遮罩）
+                btn_info = None
+                for _ in range(DAILY_SHARE_CLAIM_WAIT):
+                    time.sleep(1.0)
+                    xml = self.dev.d.dump_hierarchy()
+                    ret_pt = find_return_to_pet(xml)
+                    if ret_pt is not None:
+                        log(f'每日福利: 每日分享点击「返回」回到 QQ 宠物 ({ret_pt[0]}, {ret_pt[1]})')
+                        self.click(*ret_pt)
+                        continue
+                    dismiss_pt = find_share_reward_dismiss(xml)
+                    if dismiss_pt is not None:
+                        log(f'每日福利: 每日分享奖励弹窗已出现，点击关闭 ({dismiss_pt[0]}, {dismiss_pt[1]})')
+                        self.click(*dismiss_pt)
+                        time.sleep(0.8)
+                        log(f'每日福利: 每日分享给「{target}」领金币成功')
+                        return
+                    cur = self._find_daily_share_button(xml, w, h)
+                    if cur is not None:
+                        c_kind, c_pt, c_bounds, c_label = cur
+                        if c_kind == 'claim' or self._is_orange_claim_button(self.screen(), c_bounds):
+                            btn_info = ('claim', c_pt, c_bounds, c_label)
+                            break
+                if btn_info is None:
+                    log('每日福利: 分享完成但弹窗按钮未变成「领取」，跳过领取')
+                    return
+                kind, btn_pt, btn_bounds, label = btn_info
+
+            if kind == 'claim':
+                log(f'每日福利: 每日分享点击「{label}」({btn_pt[0]}, {btn_pt[1]})')
+                self.click(*btn_pt)
+                for _ in range(DAILY_SHARE_REWARD_WAIT):
+                    time.sleep(1.0)
+                    xml = self.dev.d.dump_hierarchy()
+                    dismiss_pt = find_share_reward_dismiss(xml)
+                    if dismiss_pt is not None:
+                        log(f'每日福利: 关闭每日分享奖励弹窗 ({dismiss_pt[0]}, {dismiss_pt[1]})')
+                        self.click(*dismiss_pt)
+                        time.sleep(0.8)
+                        break
+                log('每日福利: 每日分享金币领取成功')
+        finally:
+            self._dismiss_daily_share_dialog()
 
     # ---- 入口 ----
 
@@ -313,9 +574,14 @@ class DailyGiftScenario(DeviceScenario):
     # ---- 任务入口 ----
 
     def run(self, max_times: int | None = None, max_rounds: int = 0) -> bool:
-        """一轮 = 领免费礼包 + 看广告礼包。处理完返回 False（当天不再跑）。"""
-        log('每日福利: 开始（主页面 → 装扮 → 道具）')
+        """一轮 = 每日分享领金币（可选）+ 衣橱免费礼包 + 看广告礼包。处理完返回 False（当天不再跑）。"""
+        log('每日福利: 开始（每日分享 + 装扮 → 道具）')
         self.ensure_main_page()
+        try:
+            self._do_daily_share()
+        except Exception as e:  # noqa: BLE001 - 每日分享异常不阻断衣橱道具领取
+            log(f'每日福利: 每日分享流程异常（继续执行衣橱礼包）: {e}')
+            self.ensure_main_page()
         try:
             self._open_items_page()
             self._claim_free()

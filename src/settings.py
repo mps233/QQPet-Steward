@@ -51,6 +51,10 @@ DEFAULTS = {
     'schedule.main_page_checks': 1,
     'schedule.back_method': '系统返回',
     'schedule.encourage_times': 10,
+    'schedule.quiet_enabled': False,
+    'schedule.quiet_range': '01:00-07:30',
+    'schedule.quiet_jitter_min': 0,
+    'schedule.task_jitter_max': 0,
     'adventure.times_per_day': 1,
     'adventure.start_time': '08:00',
     'adventure.skip_bad_weather': False,
@@ -71,8 +75,12 @@ DEFAULTS = {
     # 时间段 HH:MM-HH:MM；起止相同（00:00-00:00）= 跨零点 = 全天
     'friend_care.time_range': '00:00-00:00',
     'gift_bag.time_range': '00:00-00:00',
+    'gift_bag.interval_seconds': 1800,
+    'gift_bag.interval_max_seconds': 0,
     'gift_bag.share_double': False,
     'gift_bag.share_target': '',
+    'daily_share.enabled': False,
+    'daily_share.share_target': '',
     # 学习/打工时用道具（衣橱里「使用道具可提升表现」那一栏）：默认关，
     # 道具不可再生，不该默认替用户烧掉；每次会话只用 1 个，-1 = 用完
     'items.enabled': False,
@@ -98,6 +106,8 @@ DEFAULTS = {
     'care.clean_threshold': 60,
     'care.method': '一键护理',
     'care.interval_seconds': 60,
+    'care.interval_max_seconds': 0,
+    'care.only_before_main': False,
     'care.exchange_count': 20,
     'work.duration': '45分钟',
     'work.refresh_mode': '仅无目标时长',
@@ -181,7 +191,8 @@ def validate_field(key: str, value):
             return True, value
         return False, default
     if key in ('friend_care.time_range', 'gift_bag.time_range',
-               'employed.time_range', 'hire_friend.time_range'):
+               'employed.time_range', 'hire_friend.time_range',
+               'schedule.quiet_range'):
         # 时间段 HH:MM-HH:MM；起止相同 = 跨零点 = 全天
         try:
             start_s, end_s = str(value).split('-', 1)
@@ -192,7 +203,7 @@ def validate_field(key: str, value):
         except ValueError:
             return False, DoubleQuotedScalarString(str(default))
     if key in ('friend_care.friend_name', 'hire_friend.friend_name', 'work.hire_name',
-               'gift_bag.share_target',
+               'gift_bag.share_target', 'daily_share.share_target',
                'pk.only_names', 'pk.skip_names', 'pk.helper_names', 'career.careers'):
         return True, str(value).strip()
     if key == 'pk.max_level':
@@ -203,7 +214,8 @@ def validate_field(key: str, value):
         except (TypeError, ValueError):
             return False, default
     if key in ('friend_care.enabled', 'hire_friend.enabled', 'employed.enabled',
-               'gift_bag.share_double',
+               'gift_bag.share_double', 'daily_share.enabled',
+               'schedule.quiet_enabled', 'care.only_before_main',
                'schedule.claim_ad_bonus', 'items.enabled', 'items.hourglass_enabled',
                'pk.helper_fallback', 'work.hire_wait'):
         return (True, value) if isinstance(value, bool) else (False, default)
@@ -295,6 +307,24 @@ def validate_field(key: str, value):
         # 检查间隔至少 1 秒 / 检测次数至少 1 次（0 会变成无间隔死循环或不设防点 back）
         try:
             return (True, value) if int(value) >= 1 else (False, default)
+        except (TypeError, ValueError):
+            return False, default
+    if key == 'schedule.quiet_jitter_min':
+        try:
+            v = int(value)
+            return (True, v) if 0 <= v <= 120 else (False, default)
+        except (TypeError, ValueError):
+            return False, default
+    if key == 'schedule.task_jitter_max':
+        try:
+            v = int(value)
+            return (True, v) if 0 <= v <= 600 else (False, default)
+        except (TypeError, ValueError):
+            return False, default
+    if key in ('care.interval_max_seconds', 'gift_bag.interval_max_seconds'):
+        try:
+            v = int(value)
+            return (True, v) if 0 <= v <= 86400 else (False, default)
         except (TypeError, ValueError):
             return False, default
     if key in ('employed.interval_seconds', 'hire_friend.interval_seconds',

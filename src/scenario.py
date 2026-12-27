@@ -26,6 +26,90 @@ from .progress import (
 from .u2dev import U2Device
 
 
+# ---- 账号受限 / 疑似外挂提示检测 ----
+_RESTRICTION_RECOVER_RE = re.compile(
+    r'(\d{4})\s*[-/.年]\s*(\d{1,2})\s*[-/.月]\s*(\d{1,2})\s*日?\s*'
+    r'(\d{1,2})\s*[:：]\s*(\d{2})(?:\s*[:：]\s*(\d{2}))?'
+)
+
+
+class AccountRestricted(RuntimeError):
+    """检测到 QQ 宠物「疑似存在外挂行为 / 暂时无法使用宠物」账号受限弹窗。
+
+    一旦触发，调度器必须立刻告警并停机（绝不重试、绝不重启设备），避免继续请求加重风控。
+    """
+
+    def __init__(self, raw_text: str, recover_at: str = ''):
+        self.raw_text = raw_text.strip()
+        self.recover_at = recover_at.strip()
+        msg = f'检测到账号受限提示: {self.raw_text}'
+        if self.recover_at and self.recover_at not in self.raw_text:
+            msg += f'（预计恢复时间: {self.recover_at}）'
+        super().__init__(msg)
+
+
+def _extract_restriction_recover_at(text: str) -> str:
+    m = _RESTRICTION_RECOVER_RE.search(text)
+    if not m:
+        return ''
+    y, mo, d, hh, mm, ss = m.groups()
+    if ss is not None:
+        return f'{int(y):04d}-{int(mo):02d}-{int(d):02d} {int(hh):02d}:{int(mm):02d}:{int(ss):02d}'
+    return f'{int(y):04d}-{int(mo):02d}-{int(d):02d} {int(hh):02d}:{int(mm):02d}'
+
+
+def detect_account_restriction(texts=None, source=None, xml: str | None = None) -> tuple[str, str] | None:
+    """从控件树（PageSource / XML）或 OCR 文本中检测账号受限/外挂提示弹窗。
+
+    命中返回 `(excerpt, recover_at)`，未命中返回 None。
+    """
+    pieces: list[str] = []
+    if source is not None and getattr(source, 'root', None) is not None:
+        try:
+            for node in source.root.iter():
+                for attr in ('text', 'content-desc'):
+                    val = (node.get(attr) or '').strip()
+                    if val:
+                        pieces.append(val)
+        except Exception:  # noqa: BLE001
+            pass
+    if xml:
+        for attr in ('text', 'content-desc'):
+            for m in re.finditer(rf'{attr}="([^"]+)"', xml):
+                val = m.group(1).strip()
+                if val:
+                    pieces.append(val)
+    if texts:
+        for t in texts:
+            val = str(t).strip()
+            if val:
+                pieces.append(val)
+    if not pieces:
+        return None
+
+    joined_space = ' '.join(pieces)
+    compact = re.sub(r'\s+', '', joined_space)
+    matched = (
+        '外挂行为' in compact
+        or '疑似存在外挂' in compact
+        or '使用外挂' in compact
+        or '暂时无法使用宠物' in compact
+        or ('账号' in compact and '异常' in compact
+            and any(k in compact for k in ('暂时无法使用', '限制使用', '自动恢复')))
+    )
+    if not matched:
+        return None
+
+    recover_at = _extract_restriction_recover_at(joined_space)
+    # 挑出包含提示主体的原文片段，避免把整页无关控件文本都塞进告警通知
+    relevant = [p for p in pieces if any(
+        k in re.sub(r'\s+', '', p)
+        for k in ('外挂', '暂时无法使用', '自动恢复', '限制使用', '异常')
+    )]
+    excerpt = ' '.join(dict.fromkeys(relevant)) if relevant else joined_space[:160]
+    return excerpt[:200], recover_at
+
+
 # ---- 冒险实时记录（仪表盘的"今日实时"数据源） ----
 def record_adventure_live(texts) -> None:
     """把一次冒险结算记入 runs/adventure_live.jsonl。
@@ -619,6 +703,38 @@ class DeviceScenario:
         self.click(hit[0], hit[1])
         return True
 
+    def check_account_restriction(self, screen=None, source=None,
+                                  *, ocr_if_needed: bool = False) -> None:
+        """检测当前画面是否弹出账号受限/疑似外挂提示；命中立刻抛 AccountRestricted。"""
+        hit = None
+        if source is not None:
+            hit = detect_account_restriction(source=source)
+        elif not ocr_if_needed:
+            try:
+                source = self.dev.hierarchy()
+            except Exception:  # noqa: BLE001
+                source = None
+            if source is not None:
+                hit = detect_account_restriction(source=source)
+        if hit is None and ocr_if_needed:
+            if source is None:
+                try:
+                    source = self.dev.hierarchy()
+                except Exception:  # noqa: BLE001
+                    source = None
+                if source is not None:
+                    hit = detect_account_restriction(source=source)
+            if hit is None:
+                try:
+                    img = screen if screen is not None else self.screen()
+                    texts = [t for t, *_ in ocr_screen(img)]
+                    hit = detect_account_restriction(texts=texts)
+                except Exception:  # noqa: BLE001
+                    hit = None
+        if hit is not None:
+            excerpt, recover_at = hit
+            raise AccountRestricted(excerpt, recover_at)
+
     def ensure_main_page(self):
         """确认在主页面；不在则点 back 直到回来，返回主页面控件树快照。
 
@@ -640,10 +756,15 @@ class DeviceScenario:
         scheme_tries = 0
         for attempt in range(1, max_attempts + 1):
             screen, source = self.snapshot()
+            # 优先查控件树（~1ms）：系统原生 AlertDialog 弹窗盖在宠物页上方时，
+            # 底层 main_sign 仍可能存在，必须在返回或继续操作前立刻熔断。
+            self.check_account_restriction(source=source)
             hit = self.see('main_sign', screen, source)
             if hit:
                 log(f'已在主页面 (score={hit[2]:.2f})')
                 return source
+            # 未命中主页面时补一次 OCR 兜底（防止受限提示绘在自绘层/WebView 里）
+            self.check_account_restriction(screen=screen, source=source, ocr_if_needed=True)
             misses += 1
             if misses < checks:
                 # 未达检测次数：等一下重新识别（页面可能还在加载/识别抖动）

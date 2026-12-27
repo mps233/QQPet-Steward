@@ -45,25 +45,32 @@ export const BASELINE_VERSION = '0.8.13'
 
 export const WHATS_NEW: readonly WhatsNewEntry[] = [
   {
-    id: 'items',
-    since: '0.8.16',
-    title: '学习/打工时自动用道具：新版进行中卡片底部直出道具槽，每次会话用 1 个',
-    settingsGroup: 'limits',
-    settingsSection: '道具',
+    id: 'gift_bag_share',
+    since: '0.8.27',
+    title: '福袋支持分享领双倍（可选分享对象），并新增扫描间隔随机范围',
+    settingsGroup: 'social',
+    settingsSection: '福袋',
   },
   {
-    id: 'work_strategy',
-    since: '0.8.18',
-    title: '新版职业小镇委托选卡与刷新策略：支持最高单位金币/工分/单次大单及低品质免费刷新',
-    settingsGroup: 'work',
-    settingsSection: '打工',
+    id: 'daily_share',
+    since: '0.8.28',
+    title: '每日分享领金币：并入每日福利自动完成分享并领取金币奖励',
+    settingsGroup: 'social',
+    settingsSection: '每日福利',
   },
   {
-    id: 'hourglass',
-    since: '0.8.18',
-    title: '晨光沙漏防溢出自动加速：免费恢复充能、加速不计入每日 8 小时疲劳',
+    id: 'quiet_hours',
+    since: '0.8.28',
+    title: '休眠与节流：支持定时休眠时段、起止随机偏移与任务间隔随机延迟',
     settingsGroup: 'limits',
-    settingsSection: '道具',
+    settingsSection: '休眠与节流',
+  },
+  {
+    id: 'care_pacing',
+    since: '0.8.28',
+    title: '仅在主任务前检查护理与检查间隔随机范围，减少空闲高频轮询',
+    settingsGroup: 'care',
+    settingsSection: '自己',
   },
 ]
 

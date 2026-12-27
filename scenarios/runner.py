@@ -89,7 +89,8 @@ from src.config import (
     load_config,
 )
 from src.fatigue import fatigue_today
-from src.notify import notify_error, send_alert, remember_config
+from src.notify import notify_error, send, send_alert, remember_config
+from src.pacing import QuietHoursTracker, pick_interval
 from src import notification_outbox
 from src import daily_summary
 from src import instance
@@ -110,7 +111,7 @@ from src.progress import (
 )
 from src.queue_status import mark_starting, mark_stopped, save_queue_status
 from src.recover import launch_emulator_if_offline, reenter_pet
-from src.scenario import StatBlocked, TaskDeferred
+from src.scenario import AccountRestricted, StatBlocked, TaskDeferred
 from src.status_cache import update_status
 from src.u2dev import U2Device
 from PIL import Image
@@ -250,6 +251,8 @@ class Runner:
         self.recoveries = 0  # 连续异常恢复次数（成功跑完一轮清零；距上次超过 RECOVERY_RESET_AFTER 也清零）
         self.last_recovery_at = 0.0  # 上次发起恢复的 monotonic 时间
         self.retry_after: dict[str, datetime] = {}  # 支线任务名 -> 失败后的下次可执行时间
+        self._quiet_tracker = QuietHoursTracker()
+        self._quiet_logged: tuple[datetime, datetime] | None = None
         # 主任务（学习/打工）主动延后的时间点（如"等好友空闲再雇佣"读到好友忙碌
         # 剩余时间）：legacy 主循环到点前不再进小镇空跑，与支线 retry_after 分开
         self.work_deferred_until: datetime | None = None
@@ -350,11 +353,41 @@ class Runner:
             return False
         return datetime.now().time() >= self.pk_start
 
-    def care_due(self) -> bool:
-        """是否该做护理检查了：距上次检查已过 care.interval_seconds（默认 60 秒）。"""
+    def _care_next_at(self) -> datetime | None:
+        """护理下一次巡检时间点（优先读随机抽好的 next_care_at，兼容旧字段 last_care_at + interval）。"""
+        nxt = getattr(self.care, 'next_care_at', None)
+        if nxt is not None:
+            return nxt
         last = getattr(self.care, 'last_care_at', None)
+        if last is None:
+            return None
         interval = max(1, int(getattr(self.care.cfg.care, 'interval_seconds', 60) or 60))
-        return last is None or datetime.now() >= last + timedelta(seconds=interval)
+        return last + timedelta(seconds=interval)
+
+    def _schedule_next_care(self, now: datetime) -> None:
+        """护理结束后登记下一次巡检时间（支持 interval_seconds ~ interval_max_seconds 随机取）。"""
+        ccfg = self.care.cfg.care
+        lo = max(1, int(getattr(ccfg, 'interval_seconds', 60) or 60))
+        hi = max(0, int(getattr(ccfg, 'interval_max_seconds', 0) or 0))
+        secs = pick_interval(lo, hi)
+        self.care.last_care_at = now
+        self.care.next_care_at = now + timedelta(seconds=secs)
+        if hi > lo:
+            log(f'护理: 下次巡检随机间隔 {secs} 秒（范围 {lo}~{hi} 秒，约 {self.care.next_care_at:%H:%M:%S}）')
+
+    def _run_care_once(self) -> None:
+        """执行一次护理检查 + 补刷金币 + 顺路好友护理。"""
+        self.care.check_and_care()
+        self._schedule_next_care(datetime.now())
+        self._refresh_coins()
+        self._friend_care_round()
+
+    def care_due(self) -> bool:
+        """是否该做护理检查了：开启 only_before_main 时不做空闲巡检；否则按 interval（含随机上限）判定。"""
+        if getattr(self.care.cfg.care, 'only_before_main', False):
+            return False
+        nxt = self._care_next_at()
+        return nxt is None or datetime.now() >= nxt
 
     def friend_care_due(self) -> bool:
         """是否该好友护理了：已启用、配置了好友名称、当前时间在时间段内、
@@ -395,15 +428,36 @@ class Runner:
             log(f'好友护理失败（已并入护理，本次护理不受影响）: {e}')
             self.friend_care.last_care_at = datetime.now()
 
+    def _gift_bag_next_at(self) -> datetime | None:
+        """福袋下一次扫描时间点（优先读随机抽好的 next_sweep_at，兼容 last_sweep_at + interval）。"""
+        nxt = getattr(self.gift_bag, 'next_sweep_at', None)
+        if nxt is not None:
+            return nxt
+        last = getattr(self.gift_bag, 'last_sweep_at', None)
+        if last is None:
+            return None
+        interval = max(0, int(getattr(self.gift_bag.cfg.gift_bag, 'interval_seconds', 1800) or 0))
+        return last + timedelta(seconds=interval)
+
+    def _schedule_next_gift_bag(self, now: datetime) -> None:
+        """福袋扫描结束后登记下一次扫描时间（支持 interval_seconds ~ interval_max_seconds 随机取）。"""
+        gb = self.gift_bag.cfg.gift_bag
+        lo = max(0, int(getattr(gb, 'interval_seconds', 1800) or 0))
+        hi = max(0, int(getattr(gb, 'interval_max_seconds', 0) or 0))
+        secs = pick_interval(lo, hi)
+        self.gift_bag.last_sweep_at = now
+        self.gift_bag.next_sweep_at = now + timedelta(seconds=secs)
+        if hi > lo:
+            log(f'福袋: 下次扫描随机间隔 {secs} 秒（范围 {lo}~{hi} 秒，约 {self.gift_bag.next_sweep_at:%H:%M:%S}）')
+
     def gift_bag_due(self) -> bool:
         """是否该扫福袋了：已启用、当前时间在时间段内、距上次扫描已过
-        gift_bag.interval_seconds 且不在失败延后期。"""
+        gift_bag.interval_seconds（含随机上限）且不在失败延后期。"""
         gb = self.gift_bag.cfg.gift_bag
         if not gb.enabled or self._deferred('福袋'):
             return False
-        last = getattr(self.gift_bag, 'last_sweep_at', None)
-        interval = max(0, int(getattr(gb, 'interval_seconds', 1800) or 0))
-        if last is not None and datetime.now() < last + timedelta(seconds=interval):
+        nxt = self._gift_bag_next_at()
+        if nxt is not None and datetime.now() < nxt:
             return False
         try:
             start, end = parse_time_range(gb.time_range)
@@ -785,20 +839,29 @@ class Runner:
                 if fatal:
                     self._alert_and_exit(last)
                 raise ScenarioFailed(last)
+        except AccountRestricted as r:
+            self._alert_restriction_and_exit(r)
         except (PKDeferred, TaskDeferred):
             raise  # 场景主动要求临时推迟（如 PK 连续超时 / 雇佣好友发现活动进行中），不做重试/恢复
         except Exception as e:
+            self._check_restriction_now()
             log(f'{name} 执行异常: {e}，回主页面重试一次')
             self._capture_failure_image('retry1')  # 截图记录现场，不发告警
         try:
             return self._run_round(scen)
+        except AccountRestricted as r:
+            self._alert_restriction_and_exit(r)
         except Exception as e:
+            self._check_restriction_now()
             log(f'{name} 回主页面重试仍失败: {e}，尝试重启设备恢复')
             self._capture_failure_image('retry2')  # 截图记录现场，不发告警
         if self.recover():
             try:
                 return self._run_round(scen)
+            except AccountRestricted as r:
+                self._alert_restriction_and_exit(r)
             except Exception as e:
+                self._check_restriction_now()
                 last = f'{name} 恢复后重试仍失败: {e}'
         else:
             last = f'{name} 恢复失败'
@@ -830,6 +893,33 @@ class Runner:
         log(f'学习/打工当天已结束，还有支线任务延后到 {at:%H:%M} 重试，调度器等待')
         time.sleep(max(1.0, (at - datetime.now()).total_seconds()))
         return True
+
+    def _check_restriction_now(self) -> None:
+        """异常发生后立即查一次当前画面，若已弹出账号受限/外挂提示则直接告警停机，不走重试/重启。"""
+        try:
+            self.school.check_account_restriction(ocr_if_needed=True)
+        except AccountRestricted as r:
+            self._alert_restriction_and_exit(r)
+        except Exception:  # noqa: BLE001 - 检测本身失败不影响既有错误处理
+            pass
+
+    def _alert_restriction_and_exit(self, err: AccountRestricted) -> None:
+        """检测到「疑似外挂 / 暂时无法使用宠物」弹窗：立即发通知、写停机原因并退出调度器。"""
+        title = 'QQ宠物账号受限告警（已自动停止托管）'
+        lines = [
+            f'识别到提示：{err.raw_text}',
+        ]
+        if err.recover_at:
+            lines.append(f'预计自动恢复时间：{err.recover_at}')
+        lines.append('调度器已立即停止，未进行重试或重启设备。请等到恢复时间后再手动启动，并建议降低高频操作频率。')
+        body = '\n'.join(lines)
+        log(f'⚠️ {title} | {err}')
+        img = self._capture_alert_image()
+        send(title, body, img)
+        note = (f'检测到账号受限提示，将于 {err.recover_at} 自动恢复（已自动停机）'
+                if err.recover_at else '检测到账号受限提示（已自动停机）')
+        mark_stopped(note=note)
+        raise SystemExit(2)
 
     def _alert_and_exit(self, reason: str) -> None:
         """多次重试仍失败：发告警通知（附当前手机屏幕截图）后退出调度器。"""
@@ -1036,9 +1126,12 @@ class Runner:
         配置影响，不重启设备）。失败发告警退出（主页都进不去后续任务无从谈起）。'''
         try:
             screen, source = self.school.snapshot()
+            self.school.check_account_restriction(screen, source, ocr_if_needed=True)
             if self.school.see('main_sign', screen, source):
                 log('启动检查：已在宠物主页面')
                 return
+        except AccountRestricted as r:
+            self._alert_restriction_and_exit(r)
         except Exception as e:
             log(f'启动检查主页面识别异常: {e}')
         log('启动检查：未识别到宠物主页面，走重启游戏分支（启动 QQ -> 点宠物入口）')
@@ -1307,6 +1400,8 @@ class Runner:
                         continue
                     log('学习和打工都已达当天上限，结束')
                     return
+            except AccountRestricted as r:
+                self._alert_restriction_and_exit(r)
             except TaskDeferred as d:
                 # 主任务主动延后（如"等好友空闲再雇佣"读到好友忙碌剩余时间）：
                 # 不算失败、不重启设备，记到延后期，到点前不再重复进小镇
@@ -1314,10 +1409,13 @@ class Runner:
                 log(f'主任务延后: {d}，到点 {d.until:%H:%M:%S} 再继续')
                 try:
                     self.school.ensure_main_page()
+                except AccountRestricted as r:
+                    self._alert_restriction_and_exit(r)
                 except Exception as e:
                     log(f'主任务延后后回主页面失败: {e}')
                 continue
             except Exception as e:
+                self._check_restriction_now()
                 # 兜底：循环体内未捕获的异常（u2 断开、设备卡死等）走重启恢复，
                 # 恢复失败（连续 RECOVERY_LIMIT 次）发告警通知后退出
                 log(f'调度循环异常: {e}')
@@ -1556,6 +1654,9 @@ class TaskQueueRunner(Runner):
                 self._apply_tasks_config(tasks, order)
                 # 跨天（进度按天持久化、第二天清零）：清除各任务"当天不可继续"标记
                 self._rollover_dead_flags(tasks)
+                # 定时休眠（Quiet Hours）：休眠窗口内暂停一切操作并展示预计唤醒时间
+                if self._handle_quiet_hours(tasks, order):
+                    continue
                 # 日内收益汇总：学工跑完发收工总账、到 23:59 发冒险日报
                 # （幂等，由 outbox 的 daily:* key 保证不重复发）
                 self._daily_summary_tick(tasks)
@@ -1574,7 +1675,10 @@ class TaskQueueRunner(Runner):
                 if not executed:
                     if not self._sleep_until_next(tasks, order):
                         return
+            except AccountRestricted as r:
+                self._alert_restriction_and_exit(r)
             except Exception as e:
+                self._check_restriction_now()
                 # 兜底：循环体内未捕获的异常（u2 断开、设备卡死等）走重启恢复，
                 # 恢复失败（连续 RECOVERY_LIMIT 次）发告警通知后退出
                 log(f'调度循环异常: {e}')
@@ -1908,6 +2012,8 @@ class TaskQueueRunner(Runner):
         try:
             scen.ensure_main_page()
             hit = scen.probe_activity_state()
+        except AccountRestricted:
+            raise
         except Exception as e:  # noqa: BLE001 - 实测失败只记日志，不拦调度
             log(f'启动检查: 实测失败（{type(e).__name__}: {e}），'
                 f'按"当前没有进行中的活动"继续调度')
@@ -2181,14 +2287,15 @@ class TaskQueueRunner(Runner):
         cfg = task.cfg
         if task.key == 'care':
             # 护理检查异常直接抛给外层走重启恢复（同 legacy）
-            self.care.check_and_care()
-            self.care.last_care_at = datetime.now()
-            # 顺带补刷金币状态缓存：只打工策略下学习判定被跳过、金币不会读，
-            # 缓存会一直停在旧值（护理巡检本来就在主页面，就地补一次）
-            self._refresh_coins()
-            self._friend_care_round()   # 好友护理已并入护理：到点就顺路去一趟
+            self._run_care_once()
             task.next_at = self._success_at(cfg, now)
             return
+        if (task.key in MAIN_TASK_KEYS
+                and getattr(self.care.cfg.care, 'only_before_main', False)
+                and tasks.get('care') is not None and tasks['care'].cfg.enabled):
+            log(f'{task.name}: 准备开始主任务，按需检查一次护理')
+            self._run_care_once()
+            tasks['care'].next_at = self._success_at(tasks['care'].cfg, datetime.now())
         scen = {'adventure': self.adventure, 'visit': self.visit, 'touch': self.touch,
                 'pk': self.pk, 'daily_gift': self.daily_gift,
                 'hire_friend': self.hire_friend, 'friend_care': self.friend_care,
@@ -2238,6 +2345,8 @@ class TaskQueueRunner(Runner):
                 task.next_at = now
             else:
                 task.next_at = self._success_at(cfg, now)
+                if task.key == 'gift_bag':
+                    self._schedule_next_gift_bag(datetime.now())
                 if task.key == 'school':
                     # 一节课在本轮内完整结算（无延时收尾）→ 职业哨兵检查
                     self._career_check_due = True
@@ -2245,13 +2354,57 @@ class TaskQueueRunner(Runner):
             task.dead = True
             log(f'{task.name} 当天不可继续')
 
-    @staticmethod
-    def _success_at(cfg: TaskItemConfig, now: datetime) -> datetime:
-        """成功后的下次可执行时间：success_interval，interval 触发再叠加最小执行间隔。"""
+    def _success_at(self, cfg: TaskItemConfig, now: datetime) -> datetime:
+        """成功后的下次可执行时间：success_interval，interval 触发再叠加最小执行间隔与随机延迟。"""
         secs = cfg.success_interval
         if cfg.trigger == 'interval':
             secs = max(secs, cfg.interval_seconds)
+        sched = getattr(getattr(self, '_last_cfg', None), 'schedule', None)
+        jitter_max = max(0, int(getattr(sched, 'task_jitter_max', 0) or 0))
+        if jitter_max > 0:
+            secs += pick_interval(0, jitter_max)
         return now + timedelta(seconds=secs)
+
+    def _handle_quiet_hours(self, tasks: dict, order: list) -> bool:
+        """检查是否处于定时休眠时段；若在休眠内则更新状态并短睡（支持配置热修改立即唤醒）。"""
+        sched = getattr(getattr(self, '_last_cfg', None), 'schedule', None)
+        if sched is None:
+            return False
+        now = datetime.now()
+        win = self._quiet_tracker.active_window(
+            now,
+            bool(getattr(sched, 'quiet_enabled', False)),
+            str(getattr(sched, 'quiet_range', '') or ''),
+            int(getattr(sched, 'quiet_jitter_min', 0) or 0),
+        )
+        if win is None:
+            if self._quiet_logged is not None:
+                log('定时休眠结束，恢复任务调度')
+                self._quiet_logged = None
+            return False
+        q_start, q_end = win
+        if self._quiet_logged != win:
+            self._quiet_logged = win
+            log(f'进入定时休眠（{q_start:%H:%M} ~ {q_end:%H:%M}），暂停自动操作，到点自动恢复')
+        save_queue_status({
+            'current': '',
+            'note': f'定时休眠中（{q_start:%H:%M}~{q_end:%H:%M}）',
+            'pending': '',
+            'pending_key': '',
+            'next': '休眠唤醒',
+            'next_reason': f'定时休眠中（{q_start:%H:%M}~{q_end:%H:%M}，到点自动恢复）',
+            'next_at': q_end.strftime('%H:%M:%S'),
+            'next_ts': q_end.timestamp(),
+            'ready': 0,
+            'waiting': 0,
+            'tasks': {k: {'state': 'waiting', 'next': q_end.strftime('%Y-%m-%d %H:%M:%S')} for k in order},
+            'pid': os.getpid(),
+            'started': self._run_started_ts,
+            'updated': now.strftime('%H:%M:%S'),
+        })
+        delta = (q_end - now).total_seconds()
+        sleep_interruptible(min(max(1.0, delta), QUEUE_POLL_INTERVAL))
+        return True
 
     def _fail_task(self, task: _QueueTask, now: datetime, reason: str) -> None:
         """任务失败退避：延后 failure_interval 秒重试，先执行其他任务。"""
@@ -2272,12 +2425,20 @@ class TaskQueueRunner(Runner):
     def _throttle_reason(self, key: str) -> str:
         """被"场景级节流"挡住的任务，具体在等什么（护理/好友护理/福袋按各自 interval 巡检）。"""
         if key == 'care':
+            if getattr(self.care.cfg.care, 'only_before_main', False):
+                return '已设为仅在主任务前按需检查'
             secs = int(getattr(self.care.cfg.care, 'interval_seconds', 0) or 0)
+            hi = int(getattr(self.care.cfg.care, 'interval_max_seconds', 0) or 0)
+            if hi > secs > 0:
+                return f'护理间隔未到（每 {secs}~{hi} 秒随机巡检）'
             return f'护理间隔未到（每 {secs} 秒巡检一次）' if secs else '护理间隔未到'
         if key == 'friend_care':
             return '好友护理间隔未到（按巡检间隔）'
         if key == 'gift_bag':
             secs = int(getattr(self.gift_bag.cfg.gift_bag, 'interval_seconds', 0) or 0)
+            hi = int(getattr(self.gift_bag.cfg.gift_bag, 'interval_max_seconds', 0) or 0)
+            if hi > secs > 0:
+                return f'福袋扫描间隔未到（每 {secs // 60}~{hi // 60} 分钟随机一次）'
             return f'福袋扫描间隔未到（每 {secs // 60} 分钟一次）' if secs else '福袋扫描间隔未到'
         return '按间隔巡检，未到下一次执行时间'
 
@@ -2331,6 +2492,9 @@ class TaskQueueRunner(Runner):
                                     'next': nxt.strftime('%Y-%m-%d %H:%M:%S') if nxt else ''}
                 continue
             # 场景级开关关闭（好友护理/雇佣好友模块开关）：显示"已禁用"而不是可执行
+            if key == 'care' and getattr(self.care.cfg.care, 'only_before_main', False):
+                task_states[key] = {'state': 'waiting', 'next': ''}
+                continue
             if key == 'friend_care':
                 fc = self.friend_care.cfg.friend_care
                 if not fc.enabled or not fc.friend_name.strip():
@@ -2527,8 +2691,9 @@ class TaskQueueRunner(Runner):
         now = datetime.now()
         rng = None                      # 场景自己的时间段（见下）
         if key == 'care':
-            last = getattr(self.care, 'last_care_at', None)
-            iv = max(1, int(getattr(self.care.cfg.care, 'interval_seconds', 60) or 60))
+            if getattr(self.care.cfg.care, 'only_before_main', False):
+                return None
+            return self._care_next_at()
         elif key == 'friend_care':
             fc = self.friend_care.cfg.friend_care
             if not fc.enabled or not fc.friend_name.strip():
@@ -2540,16 +2705,17 @@ class TaskQueueRunner(Runner):
             gb = self.gift_bag.cfg.gift_bag
             if not gb.enabled:
                 return None
-            last = getattr(self.gift_bag, 'last_sweep_at', None)
-            iv = max(0, int(getattr(gb, 'interval_seconds', 1800) or 0))
+            due = self._gift_bag_next_at()
             rng = getattr(gb, 'time_range', '') or ''
+            last = iv = None
         elif key == 'hire_friend':
             hf = self.hire_friend.cfg.hire_friend
             rng = getattr(hf, 'time_range', '') or ''
             last = iv = None
         else:
             return None
-        due = None
+        if key != 'gift_bag':
+            due = None
         if last is not None and iv is not None:
             due = last + timedelta(seconds=iv)
         # **场景自己的时间段也要算进来**：队列级 _eligible 只看 tasks.*.enabled_time_range

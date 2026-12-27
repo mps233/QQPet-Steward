@@ -179,7 +179,7 @@ function Field({ f, editable, friends, onSave, on, onToggle, pending }: {
         <Switch
           on={on(f.key)}
           title={f.tip}
-          disabled={pending.includes(f.key)}
+          disabled={locked || pending.includes(f.key)}
           onToggle={() => onToggle(f.key)}
         />
       </div>

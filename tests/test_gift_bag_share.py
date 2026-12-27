@@ -279,3 +279,45 @@ def test_share_missing_target_aborts_without_clicking_stranger():
     assert (980, 140) in clicks
     assert (955, 335) in clicks
     assert backs == []
+
+
+def test_alpha_masked_bag_detection_across_backgrounds():
+    """官方透明 RGBA 模板在雪地蓝白底 / 暗夜紫底上都能稳定区分系绳/敞口/无袋。"""
+    import os
+    import numpy as np
+    from PIL import Image
+
+    sc = GiftBagScenario.__new__(GiftBagScenario)
+    sc._tpl_tied = sc._load_tpls(
+        'home_bag_tied_day_rgba.png', 'home_bag_tied_night_rgba.png',
+        allow_alpha=True,
+    )
+    sc._tpl_open = sc._load_tpls('home_bag_open_rgba.png', allow_alpha=True)
+    sc._tpl_home_tied = sc._tpl_tied
+    sc._tpl_home_open = sc._tpl_open
+
+    def _compose(bg_color: tuple[int, int, int], asset_name: str | None):
+        canvas = Image.new('RGB', (1080, 2412), bg_color)
+        if asset_name:
+            fg = Image.open(os.path.join(gb_mod.TEMPLATE_DIR, asset_name)).convert('RGBA')
+            canvas.paste(fg, (110, 1380), fg)
+        return np.array(canvas)
+
+    # 雪地蓝白背景 + 夜间系绳袋 → tied
+    snow_tied = _compose((185, 210, 240), 'home_bag_tied_night_rgba.png')
+    assert sc.home_bag_state(snow_tied) == 'tied'
+    pt = sc.home_bag_click_point(snow_tied)
+    assert pt is not None and 150 <= pt[0] <= 260 and 1430 <= pt[1] <= 1560
+
+    # 暗夜紫背景 + 白天系绳袋 → tied
+    dark_tied = _compose((48, 36, 78), 'home_bag_tied_day_rgba.png')
+    assert sc.home_bag_state(dark_tied) == 'tied'
+
+    # 雪地背景 + 已领敞口袋 → open
+    snow_open = _compose((185, 210, 240), 'home_bag_open_rgba.png')
+    assert sc.home_bag_state(snow_open) == 'open'
+
+    # 纯空雪地背景（无袋） → none
+    snow_empty = _compose((185, 210, 240), None)
+    assert sc.home_bag_state(snow_empty) == 'none'
+

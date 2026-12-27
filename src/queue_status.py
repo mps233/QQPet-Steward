@@ -53,13 +53,13 @@ def mark_starting(pid: int | None = None) -> None:
             'updated': datetime.now().strftime('%H:%M:%S')})
 
 
-def mark_stopped() -> None:
+def mark_stopped(note: str = '') -> None:
     """调度器已停止（GUI/仪表盘停进程后、调度器自己优雅退出时调用）。
 
     只记"已停止"，不删文件：消费端（GUI/仪表盘）据此显示"已停止"，
     而不是把上一轮遗留的"进行中"当成还在跑。
     """
-    _write({'current': '', 'pending': '', 'next': '', 'next_reason': '', 'note': '',
+    _write({'current': '', 'pending': '', 'next': '', 'next_reason': '', 'note': note,
             'next_at': '', 'next_ts': 0,
             'ready': 0, 'waiting': 0, 'tasks': {},
             'stopped': True, 'pid': None,

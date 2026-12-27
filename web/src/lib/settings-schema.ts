@@ -73,7 +73,7 @@ export const GROUPS: Record<string, GroupDef> = {
   limits: {
     id: 'limits',
     title: '限额与冒险',
-    desc: '每日配额、道具用量、合计停止点、冒险类型',
+    desc: '每日配额、道具用量、休眠节流、合计停止点、冒险类型',
     sections: [
       {
         title: '冒险',
@@ -106,6 +106,15 @@ export const GROUPS: Record<string, GroupDef> = {
         ],
       },
       {
+        title: '休眠与节流',
+        fields: [
+          { key: 'quiet_enabled', label: '启用定时休眠', kind: 'bool', tip: '在下方休眠时段内暂停全部托管操作，到点自动恢复，避免 24 小时连续机械轮询' },
+          { key: 'quiet_range', label: '休眠时段', kind: 'text', enabledWhen: 'quiet_enabled', placeholder: '01:00-07:30', tip: 'HH:MM-HH:MM，支持跨零点（如 23:30-07:30）' },
+          { key: 'quiet_jitter_min', label: '休眠起止随机偏移', kind: 'int', unit: '分钟', enabledWhen: 'quiet_enabled', tip: '0 = 准点；填如 15 则每天入睡和唤醒各自在 0~15 分钟范围内随机取一个偏移' },
+          { key: 'task_jitter_max', label: '任务间隔随机延迟', kind: 'int', unit: '秒', tip: '0 = 不加；填如 30 则每轮任务间隔在 0~30 秒范围内随机取一个额外停顿' },
+        ],
+      },
+      {
         title: '停止点',
         fields: [
           { key: 'stop_total_hours', label: '合计满则停止', kind: 'int', unit: '小时', tip: '学习+打工合计满这个小时数就两项都停（转冒险）。0 = 不限' },
@@ -133,7 +142,9 @@ export const GROUPS: Record<string, GroupDef> = {
           { key: 'care_clean', label: '清洁阈值', kind: 'int', unit: '点', tip: '低于该值就洗澡' },
           { key: 'care_method', label: '护理方式', kind: 'select', opts: CARE_METHODS, tip: '要拿护理勋章必须用「ocr检测」——一键护理不计入勋章进度' },
           { key: 'care_exchange', label: '补货数量', kind: 'int', unit: '个', tip: '金币补货时一次买多少个（兑换食物/购买洗澡道具共用）' },
-          { key: 'care_interval', label: '检查间隔', kind: 'int', unit: '秒' },
+          { key: 'care_only_before_main', label: '仅在主任务前检查护理', kind: 'bool', tip: '开启后空闲或挂机期间不再定时点开状态面板巡检，只在准备学习/打工/冒险前自动检查一次，大幅降低高频点击' },
+          { key: 'care_interval', label: '检查间隔', kind: 'int', unit: '秒', enabledWhen: undefined, tip: '固定间隔或随机范围下限；不想高频点面板建议设 600~900 秒' },
+          { key: 'care_interval_max', label: '间隔随机上限', kind: 'int', unit: '秒', tip: '0 = 固定间隔；填大于上方检查间隔的值（如 1200），每次巡检后就在最小~最大范围内随机取下一次等待时间' },
         ],
       },
       {
@@ -157,6 +168,16 @@ export const GROUPS: Record<string, GroupDef> = {
         title: '每日福利',
         fields: [
           { key: 'daily_gift_enabled', label: '每天领衣橱道具', kind: 'bool', tip: '主页面右上角「装扮」→「道具」：领每日福利（免费），并看广告领「看广告礼包」（每天各一次）' },
+          { key: 'daily_share_enabled', label: '每日分享领金币', kind: 'bool', enabledWhen: 'daily_gift_enabled', tip: '主页面左侧第 2 个橙色纸飞机「分享」按钮：每天自动分享给指定对象并领取金币奖励（已领过自动跳过，并入「每日福利」每天执行一次）' },
+          {
+            key: 'daily_share_target',
+            label: '每日分享给谁',
+            kind: 'text',
+            enabledWhen: 'daily_share_enabled',
+            presets: ['我的电脑', '@friends'],
+            placeholder: '留空则复用福袋分享对象，或点下方快捷选择',
+            tip: '留空自动复用下方「福袋」选好的分享对象；也可单独指定「我的电脑」、好友或群聊名，找不到目标会自动取消、绝不乱发',
+          },
           { key: 'claim_ad_bonus', label: '结算看广告领奖励', kind: 'bool', tip: '学习/打工/被雇佣召回进入结算页时，顺手看广告领额外奖励（新版学习「广告任务 · 高钙奶」、打工「广告任务 · 金币」及旧版补贴）' },
         ],
       },
@@ -201,7 +222,8 @@ export const GROUPS: Record<string, GroupDef> = {
             tip: '可一键选「我的电脑」或好友，也可手输任意 QQ 好友备注/群聊名；留空不分享，找不到目标会自动取消、绝不乱发',
           },
           { key: 'gift_bag_range', label: '时间段', kind: 'text', placeholder: '00:00-00:00', tip: 'HH:MM-HH:MM；起止相同 = 全天' },
-          { key: 'gift_bag_interval', label: '扫描间隔', kind: 'int', unit: '秒', tip: '福袋 24 小时不领会过期，建议保持默认的半小时' },
+          { key: 'gift_bag_interval', label: '扫描间隔', kind: 'int', unit: '秒', tip: '福袋 24 小时不领会过期，建议保持默认的半小时（也可当随机范围下限）' },
+          { key: 'gift_bag_interval_max', label: '间隔随机上限', kind: 'int', unit: '秒', tip: '0 = 固定间隔；填大于扫描间隔的值（如 2400），每次在最小~最大范围内随机取下一次扫描时间' },
         ],
       },
     ],

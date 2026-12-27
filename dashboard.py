@@ -1549,6 +1549,8 @@ def editable_snapshot() -> dict:
         # apply 会自动把它补进 order，见 _apply_settings 的 bool 分支）
         'daily_gift_enabled': bool((tasks.get('daily_gift') or {}).get('enabled', True))
         and (not task_order_keys or 'daily_gift' in task_order_keys),
+        'daily_share_enabled': bool((cfg.get('daily_share') or {}).get('enabled', False)),
+        'daily_share_target': str((cfg.get('daily_share') or {}).get('share_target') or ''),
         # 学习/打工时用道具（items 段；不属于任务队列，是场景里的动作）
         'items_enabled': bool(items_cfg.get('enabled', False)),
         'items_study_per_day': items_cfg.get('study_per_day', 1),
@@ -1608,6 +1610,8 @@ def editable_snapshot() -> dict:
         'friend_care_interval': fc.get('interval_seconds', 120),
         'friend_care_method': str(fc.get('method') or 'ocr检测'),
         'care_interval': care.get('interval_seconds', 60),
+        'care_interval_max': care.get('interval_max_seconds', 0),
+        'care_only_before_main': bool(care.get('only_before_main', False)),
         'hire_friend_enabled': bool(hf.get('enabled', False)),
         # 雇佣好友的"备选目标"：实际优先用 work.hire_name（config 的 _hire_friend_raw 会把它
         # 排到 friend_name 列表最前），这里单独给一份供任务列表显示"雇的是谁"做兜底
@@ -1619,8 +1623,14 @@ def editable_snapshot() -> dict:
         'gift_bag_enabled': bool((cfg.get('gift_bag') or {}).get('enabled', True)),
         'gift_bag_range': str((cfg.get('gift_bag') or {}).get('time_range') or ''),
         'gift_bag_interval': (cfg.get('gift_bag') or {}).get('interval_seconds', 1800),
+        'gift_bag_interval_max': (cfg.get('gift_bag') or {}).get('interval_max_seconds', 0),
         'gift_bag_share_double': bool((cfg.get('gift_bag') or {}).get('share_double', False)),
         'gift_bag_share_target': str((cfg.get('gift_bag') or {}).get('share_target') or ''),
+        # 定时休眠与随机节流
+        'quiet_enabled': bool(sched.get('quiet_enabled', False)),
+        'quiet_range': str(sched.get('quiet_range') or '01:00-07:30'),
+        'quiet_jitter_min': sched.get('quiet_jitter_min', 0),
+        'task_jitter_max': sched.get('task_jitter_max', 0),
         # 每次打工（含雇佣好友打工）结束时在结算页上顺手领「看视频 +N」金币补贴
         'claim_ad_bonus': bool(sched.get('claim_ad_bonus', True)),
         'career_watch': bool(career.get('watch', True)),
@@ -1701,6 +1711,8 @@ def _apply_settings(updates: dict) -> dict:
         'visit_enabled': ('tasks.visit.enabled', 'bool'),
         'touch_enabled': ('tasks.touch.enabled', 'bool'),
         'daily_gift_enabled': ('tasks.daily_gift.enabled', 'bool'),
+        'daily_share_enabled': ('daily_share.enabled', 'bool'),
+        'daily_share_target': ('daily_share.share_target', 'str'),
         # 学习/打工时用道具（items 段）
         'items_enabled': ('items.enabled', 'bool'),
         'items_study_per_day': ('items.study_per_day', 'int'),
@@ -1760,14 +1772,21 @@ def _apply_settings(updates: dict) -> dict:
         'friend_care_interval': ('friend_care.interval_seconds', 'int'),
         'friend_care_method': ('friend_care.method', None),
         'care_interval': ('care.interval_seconds', 'int'),
+        'care_interval_max': ('care.interval_max_seconds', 'int'),
+        'care_only_before_main': ('care.only_before_main', 'bool'),
         'hire_friend_times': ('hire_friend.times_per_day', 'int'),
         'employed_enabled': ('employed.enabled', 'bool'),
         'employed_action': ('employed.action', None),
         'employed_interval': ('employed.interval_seconds', 'int'),
         'gift_bag_range': ('gift_bag.time_range', 'str'),
         'gift_bag_interval': ('gift_bag.interval_seconds', 'int'),
+        'gift_bag_interval_max': ('gift_bag.interval_max_seconds', 'int'),
         'gift_bag_share_double': ('gift_bag.share_double', 'bool'),
         'gift_bag_share_target': ('gift_bag.share_target', 'str'),
+        'quiet_enabled': ('schedule.quiet_enabled', 'bool'),
+        'quiet_range': ('schedule.quiet_range', 'str'),
+        'quiet_jitter_min': ('schedule.quiet_jitter_min', 'int'),
+        'task_jitter_max': ('schedule.task_jitter_max', 'int'),
         'claim_ad_bonus': ('schedule.claim_ad_bonus', 'bool'),
         'career_watch': ('career.watch', 'bool'),
         'career_stop_study': ('career.stop_study_on_unlock', 'bool'),

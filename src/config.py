@@ -197,6 +197,13 @@ class ScheduleConfig:
     # 不点就白丢。领取流程见 src/ad_bonus.py（挂载点见
     # DeviceScenario.claim_settlement_ad_bonus，在点 quit 收尾之前）
     claim_ad_bonus: bool = True
+    # 定时休眠（Quiet Hours）：休眠时段内暂停所有自动操作，到点自动唤醒
+    quiet_enabled: bool = False
+    quiet_range: str = "01:00-07:30"
+    # 休眠起止随机偏移上限（分钟，0 = 准点；如填 15 则入睡与唤醒各自在 0~15 分钟内随机取一个）
+    quiet_jitter_min: int = 0
+    # 任务间隔随机延迟上限（秒，0 = 不加；如填 30 则每轮任务间隔在 0~30 秒内随机浮动）
+    task_jitter_max: int = 0
 
 
 @dataclass
@@ -225,6 +232,10 @@ class CareConfig:
     clean_threshold: int = 60
     # 护理间隔（秒）：距上次护理检查至少间隔这么久才再次检查
     interval_seconds: int = 60
+    # 护理间隔随机上限（秒，0 = 固定间隔；大于 interval_seconds 时在 [下限, 上限] 内随机取）
+    interval_max_seconds: int = 0
+    # 仅在学习/打工/冒险等主任务开始前检查护理（开启后空闲期不再定时点开状态面板）
+    only_before_main: bool = False
     # 补货数量：饼干/香皂不足时一次金币购买多少个（兑换食物/购买洗澡道具弹窗里改成该数量）
     exchange_count: int = 20
 
@@ -300,9 +311,19 @@ class GiftBagConfig:
     time_range: str = "00:00-00:00"
     # 扫描间隔（秒）：距上次扫描完成至少间隔这么久才再次扫描
     interval_seconds: int = 1800
+    # 扫描间隔随机上限（秒，0 = 固定间隔；大于 interval_seconds 时在 [下限, 上限] 内随机取）
+    interval_max_seconds: int = 0
     # 领完福袋后是否点击「分享金币翻倍」分享给指定对象拿双倍奖励（默认关闭，防止误发）
     share_double: bool = False
     # 分享对象（QQ 好友昵称/备注、群聊名或「我的电脑」；留空即使开启也不发送）
+    share_target: str = ""
+
+
+@dataclass
+class DailyShareConfig:
+    # 每日分享领金币（主页面左侧第 2 个橙色纸飞机「分享」按钮，并入「每日福利」每天跑一次）
+    enabled: bool = False
+    # 分享对象（QQ 好友昵称/备注、群聊名或「我的电脑」；留空自动复用 gift_bag.share_target）
     share_target: str = ""
 
 
@@ -519,6 +540,7 @@ class Config:
     pk: PkConfig = field(default_factory=PkConfig)
     friend_care: FriendCareConfig = field(default_factory=FriendCareConfig)
     gift_bag: GiftBagConfig = field(default_factory=GiftBagConfig)
+    daily_share: DailyShareConfig = field(default_factory=DailyShareConfig)
     items: ItemsConfig = field(default_factory=ItemsConfig)
     hire_friend: HireFriendConfig = field(default_factory=HireFriendConfig)
     employed: EmployedConfig = field(default_factory=EmployedConfig)
@@ -621,15 +643,24 @@ def load_config(config_path: str | Path | None = None) -> Config:
         school=SchoolConfig(**raw.get("school", {})),
         work=WorkConfig(**{k: v for k, v in (raw.get("work", {}) or {}).items()
                            if k in WorkConfig.__dataclass_fields__}),
-        schedule=ScheduleConfig(**raw.get("schedule", {})),
+        schedule=ScheduleConfig(
+            **{k: v for k, v in (raw.get("schedule", {}) or {}).items()
+               if k in ScheduleConfig.__dataclass_fields__}),
         adventure=AdventureConfig(**raw.get("adventure", {})),
-        care=CareConfig(**raw.get("care", {})),
+        care=CareConfig(
+            **{k: v for k, v in (raw.get("care", {}) or {}).items()
+               if k in CareConfig.__dataclass_fields__}),
         visit=VisitConfig(**raw.get("visit", {})),
         touch=TouchConfig(**{k: v for k, v in (raw.get("touch", {}) or {}).items()
                              if k in TouchConfig.__dataclass_fields__}),
         pk=PkConfig(**raw.get("pk", {})),
         friend_care=FriendCareConfig(**raw.get("friend_care", {})),
-        gift_bag=GiftBagConfig(**raw.get("gift_bag", {})),
+        gift_bag=GiftBagConfig(
+            **{k: v for k, v in (raw.get("gift_bag", {}) or {}).items()
+               if k in GiftBagConfig.__dataclass_fields__}),
+        daily_share=DailyShareConfig(
+            **{k: v for k, v in (raw.get("daily_share", {}) or {}).items()
+               if k in DailyShareConfig.__dataclass_fields__}),
         # 只认已知字段：老 config.yaml 没有 items 段时全走默认值
         items=ItemsConfig(**{k: v for k, v in (raw.get("items", {}) or {}).items()
                              if k in ItemsConfig.__dataclass_fields__}),
