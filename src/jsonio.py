@@ -21,25 +21,35 @@ from __future__ import annotations
 
 import json
 import os
+import threading
 from pathlib import Path
 from typing import Any
 
 
+def _unique_tmp_path(path: Path) -> Path:
+    """生成同目录唯一的临时文件名（按 PID + 线程 ID 隔离，防并发写互相删掉 .tmp）。"""
+    return path.with_name(f'.{path.name}.{os.getpid()}.{threading.get_ident()}.tmp')
+
+
 def write_json(path: Path, data: Any, *, indent: int | None = None) -> None:
-    """原子写 JSON：先写同目录 .tmp，再 os.replace 覆盖。
+    """原子写 JSON：先写同目录隔离临时文件，再 os.replace 覆盖。
 
     注意：
     - tmp 必须与目标**同目录**（同文件系统），否则 os.replace 会退化成复制+删除，
       失去原子性。
-    - 固定 `.tmp` 后缀而不是加时间戳：并发写同一文件时不会堆积多个临时文件；
-      本项目每个文件都是单写者（调度器写、dashboard 读，唯一例外是
-      queue_status.json，见 07 文档），固定后缀够用。
+    - 带 PID/线程 ID 隔离：曾实测两个冷启动调度器并发写 `runs/runner.pid` 时共享
+      固定 `.tmp` 导致 `FileNotFoundError`；按进程+线程隔离后彻底消除竞态，失败时
+      清理自身临时文件不留垃圾。
     """
     path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(path.name + '.tmp')
-    tmp.write_text(
-        json.dumps(data, ensure_ascii=False, indent=indent), encoding='utf-8')
-    os.replace(tmp, path)
+    tmp = _unique_tmp_path(path)
+    try:
+        tmp.write_text(
+            json.dumps(data, ensure_ascii=False, indent=indent), encoding='utf-8')
+        os.replace(tmp, path)
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
 
 
 def read_json(path: Path, default: Any = None) -> Any:
@@ -68,6 +78,10 @@ def append_jsonl(path: Path, record: dict) -> None:
 def write_text_atomic(path: Path, text: str) -> None:
     """原子写纯文本（信号文件等单值场景）。"""
     path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(path.name + '.tmp')
-    tmp.write_text(text, encoding='utf-8')
-    os.replace(tmp, path)
+    tmp = _unique_tmp_path(path)
+    try:
+        tmp.write_text(text, encoding='utf-8')
+        os.replace(tmp, path)
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise

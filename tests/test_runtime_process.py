@@ -667,3 +667,65 @@ def test_scheduler_start_fails_fast_when_child_exits_early(monkeypatch, tmp_path
     assert res["ok"] is False
     assert len(sleeps) == 1
     assert "很快退出" in res["msg"]
+
+
+def test_scheduler_start_does_not_spawn_duplicate_while_initializing(monkeypatch, tmp_path):
+    """While a cold-starting child is alive before runner.pid exists, a second start must not spawn another."""
+    import dashboard
+
+    dashboard._clear_spawning_pid()
+    monkeypatch.setattr(dashboard, "RUNS", tmp_path / "runs")
+    monkeypatch.setattr(dashboard, "APP_ROOT", tmp_path)
+    monkeypatch.setattr(dashboard, "RUNNER_PID", tmp_path / "runs" / "runner.pid")
+    monkeypatch.setattr(dashboard.instance, "find_running", lambda *_a, **_kw: [])
+    monkeypatch.setattr(dashboard, "audit", lambda *_a, **_kw: None)
+    monkeypatch.setattr(rp, "build_scheduler_argv", lambda *_a, **_kw: ["fake-runner"])
+    spawn_calls = []
+
+    def fake_spawn(*_a, **_kw):
+        spawn_calls.append(1)
+        return rp.SpawnedProcess(
+            pid=42426,
+            argv=("fake-runner",),
+            log_path=tmp_path / "runs" / "runner_console.log",
+        )
+
+    monkeypatch.setattr(rp, "spawn_detached_scheduler", fake_spawn)
+    monkeypatch.setattr(dashboard, "_spawned_child_alive", lambda pid: pid == 42426)
+    now = [2000.0]
+    monkeypatch.setattr(dashboard.time, "time", lambda: now[0])
+    monkeypatch.setattr(dashboard.time, "sleep", lambda s: now.__setitem__(0, now[0] + s))
+
+    try:
+        res1 = dashboard.scheduler_start()
+        assert res1["ok"] is True
+        assert res1["scheduler"]["pid"] == 42426
+        assert len(spawn_calls) == 1
+
+        # Second click while still initializing must reuse PID 42426 and not spawn again.
+        res2 = dashboard.scheduler_start()
+        assert res2["ok"] is True
+        assert res2["scheduler"]["pid"] == 42426
+        assert "初始化" in res2["msg"]
+        assert len(spawn_calls) == 1
+
+        # scheduler_info() reports alive + starting so UI reflects booting state.
+        info = dashboard.scheduler_info()
+        assert info["alive"] is True
+        assert info["pid"] == 42426
+        assert info.get("starting") is True
+
+        # scheduler_stop() can stop the still-initializing child cleanly.
+        stopped_pids = []
+        monkeypatch.setattr(
+            rp,
+            "stop_process",
+            lambda pid: (stopped_pids.append(pid) or rp.StopResult(stopped=True, forced=False, attempts=("SIGINT",))),
+        )
+        monkeypatch.setattr(dashboard, "mark_queue_stopped", lambda: None)
+        stop_res = dashboard.scheduler_stop()
+        assert stop_res["ok"] is True
+        assert stopped_pids == [42426]
+        assert dashboard._active_spawning_pid() is None
+    finally:
+        dashboard._clear_spawning_pid()

@@ -195,6 +195,7 @@ class Runner:
         # 启动时就加载 OCR 引擎（模型加载要几秒，避免第一轮调度才卡）
         log('加载 OCR 引擎...')
         get_engine()
+        log('OCR 引擎就绪')
         # 共享一个 u2 连接，避免每个场景重复连接和打印
         cfg = load_config()
         self._last_cfg = cfg  # 最近一次加载的配置（任务队列调度读 tasks 段用）

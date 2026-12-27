@@ -318,22 +318,56 @@ def auth_clear_failures(ip: str) -> None:
         AUTH_FAILURES.pop(ip, None)
 
 
+_SCHED_SPAWN_LOCK = threading.RLock()
+_SCHED_SPAWNING_PID: int | None = None
+_SCHED_SPAWNING_AT: float = 0.0
+# 冻结版冷启动（macOS syspolicyd 首次验签/扫描 onnxruntime 等库）可能需要 20~60s 才写出 runner.pid
+_SCHED_SPAWNING_GRACE = 90.0
+
+
+def _active_spawning_pid() -> int | None:
+    """返回仍在冷启动初始化中的调度器子进程 PID；已退出或超时则自动清理并返回 None。"""
+    global _SCHED_SPAWNING_PID, _SCHED_SPAWNING_AT
+    with _SCHED_SPAWN_LOCK:
+        pid = _SCHED_SPAWNING_PID
+        started = _SCHED_SPAWNING_AT
+        if pid is None:
+            return None
+        if time.time() - started > _SCHED_SPAWNING_GRACE or not _spawned_child_alive(pid):
+            _SCHED_SPAWNING_PID = None
+            _SCHED_SPAWNING_AT = 0.0
+            return None
+        return pid
+
+
+def _clear_spawning_pid(pid: int | None = None) -> None:
+    global _SCHED_SPAWNING_PID, _SCHED_SPAWNING_AT
+    with _SCHED_SPAWN_LOCK:
+        if pid is None or _SCHED_SPAWNING_PID == pid:
+            _SCHED_SPAWNING_PID = None
+            _SCHED_SPAWNING_AT = 0.0
+
+
 def scheduler_info() -> dict:
     pids = _runner_pids()
+    if not pids:
+        return {'alive': False, 'pid': None, 'uptime': ''}
+    sp = _active_spawning_pid()
+    if sp is not None and pids == [sp]:
+        return {'alive': True, 'pid': sp, 'uptime': '', 'starting': True}
     uptime = ''
-    if pids:
-        info = instance.read_pidfile(RUNNER_PID)
-        if info and info['pid'] == pids[0] and info.get('started'):
-            secs = max(0, int(time.time() - float(info['started'])))
-            uptime = f'{secs // 3600:02d}:{secs % 3600 // 60:02d}:{secs % 60:02d}'
-        else:
-            try:      # 没有 pidfile 的老进程：退回 ps（ps 不可用就算了，不显示运行时长）
-                uptime = subprocess.run(['ps', '-o', 'etime=', '-p', str(pids[0])],
-                                        capture_output=True, text=True, timeout=5,
-                                        creationflags=_NO_WINDOW).stdout.strip()
-            except Exception:
-                pass
-    return {'alive': bool(pids), 'pid': pids[0] if pids else None, 'uptime': uptime}
+    info = instance.read_pidfile(RUNNER_PID)
+    if info and info['pid'] == pids[0] and info.get('started'):
+        secs = max(0, int(time.time() - float(info['started'])))
+        uptime = f'{secs // 3600:02d}:{secs % 3600 // 60:02d}:{secs % 60:02d}'
+    else:
+        try:      # 没有 pidfile 的老进程：退回 ps（ps 不可用就算了，不显示运行时长）
+            uptime = subprocess.run(['ps', '-o', 'etime=', '-p', str(pids[0])],
+                                    capture_output=True, text=True, timeout=5,
+                                    creationflags=_NO_WINDOW).stdout.strip()
+        except Exception:
+            pass
+    return {'alive': True, 'pid': pids[0], 'uptime': uptime}
 
 
 def _runner_pids() -> list[int]:
@@ -344,9 +378,15 @@ def _runner_pids() -> list[int]:
     `alive` 恒为 False：① 「已在运行不重复启动」的守卫失效，点一次「启动」就多起一个调度器
     （实测一口气 3 个，同时操作同一部手机）；② 「停止」也不认账（返回"本来就没有在运行"）。
     现在统一走 src/instance.find_running：pidfile（调度器自己写的）+ 内核判活，
-    再补一遍 pgrep 兜底（覆盖旧版本起的进程，命令行做严格校验，防 shell 误配）。
+    再补一遍 pgrep 兜底（覆盖旧版本起的进程，命令行做严格校验，防 shell 误配）；
+    若刚拉起的子进程仍在冷启动尚未写出 runner.pid，也一并纳入（防重复拉起，且允许中途停止）。
     """
-    return [r['pid'] for r in instance.find_running(RUNNER_PID)]
+    pids = [r['pid'] for r in instance.find_running(RUNNER_PID)]
+    if pids:
+        _clear_spawning_pid()
+        return pids
+    sp = _active_spawning_pid()
+    return [sp] if sp is not None else []
 
 
 def _runtime_data_paths() -> runtime_process.UserDataPaths:
@@ -413,31 +453,57 @@ def scheduler_start() -> dict:
     """从仪表盘启动调度器：独立会话进程，输出追加到 runs/runner_console.log。
 
     Python 解释器/冻结版 scheduler 的选择统一由 runtime_process 负责；
-    已在运行时不重复启动（防多实例——曾踩过双开尾巴的坑）。
+    已在运行或仍在冷启动初始化中时均不重复拉起（防双开与 runner.pid 写竞争）。
     """
-    info = scheduler_info()
-    if info['alive']:
-        return {'ok': False, 'msg': f"调度器已在运行（PID {info['pid']}），不重复启动"}
-    try:
-        RUNS.mkdir(parents=True, exist_ok=True)
-        # Source mode must use absolute paths: the dashboard and scheduler may
-        # be started with different working directories, and Windows cannot
-        # resolve the POSIX `.venv/bin/python` shim.
-        command = runtime_process.build_scheduler_argv(BASE.resolve())
-    except Exception as e:
-        return {'ok': False, 'msg': f'无法准备调度器命令: {e}'}
-    try:
-        spawned = runtime_process.spawn_detached_scheduler(
-            command,
-            cwd=APP_ROOT,
-            log_path=RUNS / 'runner_console.log',
-            env=runtime_process.scheduler_environment(
-                _runtime_data_paths(),
-                portable=bool(os.environ.get(runtime_process.PORTABLE_ENV)),
-            ),
-        )
-    except Exception as e:
-        return {'ok': False, 'msg': f'启动失败: {e}'}
+    global _SCHED_SPAWNING_PID, _SCHED_SPAWNING_AT
+    with _SCHED_SPAWN_LOCK:
+        # 先检查已登记/正在运行的实例
+        info = scheduler_info() if _SCHED_SPAWNING_PID is None else None
+        if info and info['alive']:
+            if info.get('starting'):
+                return {
+                    'ok': True,
+                    'msg': f"正在初始化（PID {info['pid']}），请稍候",
+                    'scheduler': info,
+                }
+            return {'ok': False, 'msg': f"调度器已在运行（PID {info['pid']}），不重复启动"}
+        if _SCHED_SPAWNING_PID is not None:
+            if (time.time() - _SCHED_SPAWNING_AT <= _SCHED_SPAWNING_GRACE
+                    and _spawned_child_alive(_SCHED_SPAWNING_PID)):
+                sp = _SCHED_SPAWNING_PID
+                return {
+                    'ok': True,
+                    'msg': f'正在初始化（PID {sp}），请稍候',
+                    'scheduler': {'alive': True, 'pid': sp, 'uptime': '', 'starting': True},
+                }
+            _SCHED_SPAWNING_PID = None
+            _SCHED_SPAWNING_AT = 0.0
+            info = scheduler_info()
+            if info['alive']:
+                return {'ok': False, 'msg': f"调度器已在运行（PID {info['pid']}），不重复启动"}
+        try:
+            RUNS.mkdir(parents=True, exist_ok=True)
+            # Source mode must use absolute paths: the dashboard and scheduler may
+            # be started with different working directories, and Windows cannot
+            # resolve the POSIX `.venv/bin/python` shim.
+            command = runtime_process.build_scheduler_argv(BASE.resolve())
+        except Exception as e:
+            return {'ok': False, 'msg': f'无法准备调度器命令: {e}'}
+        try:
+            spawned = runtime_process.spawn_detached_scheduler(
+                command,
+                cwd=APP_ROOT,
+                log_path=RUNS / 'runner_console.log',
+                env=runtime_process.scheduler_environment(
+                    _runtime_data_paths(),
+                    portable=bool(os.environ.get(runtime_process.PORTABLE_ENV)),
+                ),
+            )
+        except Exception as e:
+            return {'ok': False, 'msg': f'启动失败: {e}'}
+        _SCHED_SPAWNING_PID = spawned.pid
+        _SCHED_SPAWNING_AT = time.time()
+
     # 冻结版（macOS/Windows PyInstaller）刚更新完或冷启动导入 onnxruntime/cv2/rapidocr
     # 常超过 8 秒才写 runner.pid：拉长等待窗口并同时监控刚拉起的子进程 PID ——
     # 子进程已崩溃退出就立刻失败；超时但子进程仍活着则视为初始化中，避免误报失败。
@@ -445,12 +511,14 @@ def scheduler_start() -> dict:
     while time.time() < deadline:
         time.sleep(0.5)
         info = scheduler_info()
-        if info['alive']:
+        if info['alive'] and not info.get('starting'):
+            _clear_spawning_pid(spawned.pid)
             audit('调度器启动（来自仪表盘）')
             return {'ok': True, 'msg': f"已启动（PID {info['pid']}）", 'scheduler': info}
         if not _spawned_child_alive(spawned.pid):
+            _clear_spawning_pid(spawned.pid)
             info = scheduler_info()
-            if info['alive']:
+            if info['alive'] and not info.get('starting'):
                 audit('调度器启动（来自仪表盘）')
                 return {'ok': True, 'msg': f"已启动（PID {info['pid']}）", 'scheduler': info}
             return {'ok': False, 'msg': '调度器启动后很快退出，请看 runs/runner_console.log'}
@@ -459,8 +527,9 @@ def scheduler_start() -> dict:
         return {
             'ok': True,
             'msg': f'正在初始化（PID {spawned.pid}）',
-            'scheduler': {'alive': True, 'pid': spawned.pid, 'uptime': ''},
+            'scheduler': {'alive': True, 'pid': spawned.pid, 'uptime': '', 'starting': True},
         }
+    _clear_spawning_pid(spawned.pid)
     return {'ok': False, 'msg': '启动后 20 秒内未检测到进程，请看 runs/runner_console.log'}
 
 
@@ -502,10 +571,13 @@ def scheduler_stop() -> dict:
         pass
     pids = _runner_pids()
     if not pids:
+        _clear_spawning_pid()
         mark_queue_stopped()   # 顺手把可能残留的"进行中"状态标成已停止
         return {'ok': True, 'msg': '调度器本来就没有在运行', 'scheduler': scheduler_info()}
     stopped = [runtime_process.stop_process(pid) for pid in pids]
     forced = any(item.forced for item in stopped)
+    for pid in pids:
+        _clear_spawning_pid(pid)
     left = _runner_pids()
     audit(f"调度器停止（来自仪表盘）: {pids} → 剩余 {left or '无'}"
           f"{'（含强制）' if forced else ''}")

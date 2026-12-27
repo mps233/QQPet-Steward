@@ -100,3 +100,27 @@ def test_write_json_creates_parent_dir(tmp_path):
     p = tmp_path / 'nested' / 'deep' / 'x.json'
     write_json(p, {'a': 1})
     assert p.is_file()
+
+
+def test_write_json_concurrent_writers_never_collide(tmp_path):
+    """多线程/多进程并发写同一 JSON 文件不应因共用 .tmp 触发 FileNotFoundError。"""
+    p = tmp_path / 'runner.pid'
+    errors: list[Exception] = []
+
+    def worker(idx: int) -> None:
+        try:
+            for seq in range(60):
+                write_json(p, {'pid': idx, 'seq': seq})
+        except Exception as exc:  # noqa: BLE001
+            errors.append(exc)
+
+    threads = [threading.Thread(target=worker, args=(i,)) for i in range(6)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+
+    assert not errors, f'并发写冲突: {errors}'
+    data = json.loads(p.read_text(encoding='utf-8'))
+    assert 'pid' in data and 'seq' in data
+    assert not list(tmp_path.glob('*.tmp')), '并发写后留下了 .tmp 残留'
