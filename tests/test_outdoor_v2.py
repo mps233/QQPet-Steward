@@ -122,6 +122,205 @@ class TestV2SchoolHelpers:
             (79, 1226, 367, 1673),
         ]
 
+    def test_choose_best_v2_course_hidden_career_vs_no_hidden_career(self):
+        """收益优先 vs 结课图鉴优先：有紫边隐藏职业课优先高收益，未解锁时无缝退化为普通课。"""
+        # 中级学园（已解锁梦境旅人）：2 短 + 3 普通长(+5) + 1 紫边职业专属长(+6, 已结课)
+        mid_with_career = [
+            {'idx': 0, 'mins': 20, 'completed': False, 'name': '引雷魔法入门', 'reward': 2},
+            {'idx': 1, 'mins': 20, 'completed': False, 'name': '逻辑密码拼图', 'reward': 2},
+            {'idx': 2, 'mins': 60, 'completed': False, 'name': '月相周期观测', 'reward': 5},
+            {'idx': 3, 'mins': 60, 'completed': True, 'name': '显微切片观察', 'reward': 5},
+            {'idx': 4, 'mins': 60, 'completed': True, 'name': '磁力线观测', 'reward': 5},
+            {'idx': 5, 'mins': 60, 'completed': True, 'name': '梦境空间穿行', 'reward': 6},
+        ]
+        # 收益优先：哪怕紫边专属课已结课，仍选 +6 重修
+        b_rew = school.choose_best_v2_course(mid_with_career, '长课', '收益优先')
+        assert b_rew is not None and b_rew['name'] == '梦境空间穿行'
+        # 结课图鉴优先：先把未结课的普通长课上满
+        b_cat = school.choose_best_v2_course(mid_with_career, '长课', '结课图鉴优先')
+        assert b_cat is not None and b_cat['name'] == '月相周期观测'
+
+        # 未解锁隐藏职业（无第 6 张，普通长课同为 +5）：两种策略都自然选未结课普通课
+        mid_no_career = mid_with_career[:5]
+        assert school.choose_best_v2_course(mid_no_career, '长课', '收益优先')['name'] == '月相周期观测'
+        assert school.choose_best_v2_course(mid_no_career, '长课', '结课图鉴优先')['name'] == '月相周期观测'
+
+        # 全部普通长课也已结课 → 两种策略都回退首张长课重修
+        mid_all_done = [{**c, 'completed': True} for c in mid_no_career]
+        assert school.choose_best_v2_course(mid_all_done, '长课', '收益优先')['name'] == '月相周期观测'
+
+    def test_v2_select_short_prefers_uncompleted_across_three_short_cards(self, monkeypatch):
+        """高级学园 3 短课 + 3 长课：卡0已结课、卡1未结课 → 挑卡1，不误跳到长课。"""
+        cards_info = [
+            (30, True, '西餐摆盘美学', 30),
+            (30, False, '针线缝制课', 30),
+            (30, False, '家具工艺入门', 30),
+            (90, True, '室内造景', 80),
+            (90, True, '机械结构维修', 80),
+            (90, True, '综合体能训练', 80),
+        ]
+        s = school.SchoolScenario.__new__(school.SchoolScenario)
+        s.attribute = '力量'
+        s.duration = '短课'
+        s.strategy = '收益优先'
+        s._stage = None
+        s._session_kind = '短课'
+        s._detected_duration = None
+        s.dev = type('Dev', (), {'hierarchy': lambda self: None})()
+        clicked = []
+        s.screen = lambda: __import__('numpy').zeros((200, 200, 3), dtype='uint8')
+        s.see = lambda name, *a, **kw: (540, 640)
+        s.click = lambda x, y: clicked.append((x, y))
+        s.handle_low_stat_dialog = lambda: None
+        card_bounds = [
+            (100, 700, 300, 1100),
+            (400, 700, 600, 1100),
+            (700, 700, 900, 1100),
+            (100, 1200, 300, 1600),
+            (400, 1200, 600, 1600),
+            (700, 1200, 900, 1600),
+        ]
+        s._v2_course_cards = lambda src: card_bounds
+        state = {'idx': 3}
+        orig_click = s.click
+        def _click(x, y):
+            orig_click(x, y)
+            for i, (x1, y1, x2, y2) in enumerate(card_bounds):
+                if x1 <= x <= x2 and y1 <= y <= y2:
+                    state['idx'] = i
+        s.click = _click
+        s._read_v2_bottom_detail = lambda screen=None, source=None: cards_info[state['idx']]
+        monkeypatch.setattr(school, 'ocr_texts', lambda img: [('高级学园5年级', 540, 360, 0.99)])
+        monkeypatch.setattr(school.time, 'sleep', lambda _: None)
+        saved = {}
+        monkeypatch.setattr(school, 'set_current_school', lambda st: saved.setdefault('stage', st))
+        monkeypatch.setattr(school, 'set_current_school_duration', lambda d: saved.setdefault('dur', d))
+        monkeypatch.setattr(school, 'set_current_school_course', lambda n, a, k, c: saved.update(
+            course=n, attr=a, kind=k, done=c))
+
+        s._select_course_v2(source=None)
+        assert state['idx'] == 1
+        assert saved == {
+            'stage': '高级学园',
+            'dur': '30分钟',
+            'course': '针线缝制课',
+            'attr': '力量',
+            'kind': '短课',
+            'done': False,
+        }
+
+    def test_v2_select_short_falls_back_to_card0_when_all_short_completed(self, monkeypatch):
+        """进修学院 2 短课均已结课 + 4 长课未结课：选短课时遇到长课立即停扫，回退卡0进阶重修。"""
+        cards_info = [
+            (45, True, '下午茶席美学', 5),
+            (45, True, '黑白影像美学', 5),
+            (135, False, '绘本分镜', 12),
+            (135, False, '舞台礼服设计', 12),
+        ]
+        s = school.SchoolScenario.__new__(school.SchoolScenario)
+        s.attribute = '魅力'
+        s.duration = '短课'
+        s.strategy = '收益优先'
+        s._stage = None
+        s._session_kind = '短课'
+        s._detected_duration = None
+        s.dev = type('Dev', (), {'hierarchy': lambda self: None})()
+        s.screen = lambda: __import__('numpy').zeros((200, 200, 3), dtype='uint8')
+        s.see = lambda name, *a, **kw: (820, 640)
+        s.handle_low_stat_dialog = lambda: None
+        card_bounds = [
+            (100, 700, 300, 1100),
+            (400, 700, 600, 1100),
+            (700, 700, 900, 1100),
+            (100, 1200, 300, 1600),
+        ]
+        s._v2_course_cards = lambda src: card_bounds
+        state = {'idx': 1}
+        def _click(x, y):
+            for i, (x1, y1, x2, y2) in enumerate(card_bounds):
+                if x1 <= x <= x2 and y1 <= y <= y2:
+                    state['idx'] = i
+        s.click = _click
+        s._read_v2_bottom_detail = lambda screen=None, source=None: cards_info[state['idx']]
+        monkeypatch.setattr(school, 'ocr_texts', lambda img: [('进修学院', 540, 260, 0.99)])
+        monkeypatch.setattr(school.time, 'sleep', lambda _: None)
+        saved = {}
+        monkeypatch.setattr(school, 'set_current_school', lambda st: None)
+        monkeypatch.setattr(school, 'set_current_school_duration', lambda d: saved.setdefault('dur', d))
+        monkeypatch.setattr(school, 'set_current_school_course', lambda n, a, k, c: saved.update(
+            course=n, done=c))
+
+        s._select_course_v2(source=None)
+        assert state['idx'] == 0
+        assert saved == {'dur': '45分钟', 'course': '下午茶席美学', 'done': True}
+
+    def test_v2_select_long_scrolls_to_find_7th_hidden_career_course(self, monkeypatch):
+        """高级学园 3短+3长+下滑第7张紫边专属课(+10)：收益优先自动下滑选中第7张。"""
+        top_cards = [
+            (30, False, '复合魔法结界', 3),
+            (30, False, '立体展开推演', 3),
+            (30, False, '声波共振实验', 3),
+            (90, False, '几何结构推演', 8),
+            (90, False, '植物嫁接培育', 8),
+            (90, False, '星月周期模拟', 8),
+        ]
+        seventh = (90, False, '多层梦境编织', 10)
+        s = school.SchoolScenario.__new__(school.SchoolScenario)
+        s.attribute = '智力'
+        s.duration = '长课'
+        s.strategy = '收益优先'
+        s._stage = None
+        s._session_kind = '长课'
+        s._detected_duration = None
+        state = {'scrolled': False, 'selected': top_cards[0]}
+        card_bounds = [
+            (100, 700, 300, 1100),
+            (400, 700, 600, 1100),
+            (700, 700, 900, 1100),
+            (100, 1200, 300, 1600),
+            (400, 1200, 600, 1600),
+            (700, 1200, 900, 1600),
+        ]
+        scrolled_bounds = [
+            (100, 700, 300, 1100),
+            (400, 700, 600, 1100),
+            (700, 700, 900, 1100),
+            (100, 1200, 300, 1600),  # 第 7 张落到底行左侧
+        ]
+        def _drag(x1, y1, x2, y2, dur):
+            state['scrolled'] = (y2 < y1)
+        s.dev = type('Dev', (), {'hierarchy': lambda self: None, 'drag': staticmethod(_drag)})()
+        s.screen = lambda: __import__('numpy').zeros((2000, 1080, 3), dtype='uint8')
+        s.see = lambda name, *a, **kw: (280, 640)
+        s.handle_low_stat_dialog = lambda: None
+        s._v2_course_cards = lambda src: scrolled_bounds if state['scrolled'] else card_bounds
+        def _click(x, y):
+            if not state['scrolled']:
+                for i, (x1, y1, x2, y2) in enumerate(card_bounds):
+                    if x1 <= x <= x2 and y1 <= y <= y2:
+                        state['selected'] = top_cards[i]
+            else:
+                if 100 <= x <= 300 and 1200 <= y <= 1600:
+                    state['selected'] = seventh
+        s.click = _click
+        s._read_v2_bottom_detail = lambda screen=None, source=None: state['selected']
+        def _fake_ocr(img):
+            if img.shape[0] == 1000:
+                return [('高级学园5年级', 540, 360, 0.99)]
+            return [('多层梦境编织', 200, 500, 0.99)] if state['scrolled'] else [('复合魔法结界', 200, 200, 0.99)]
+        monkeypatch.setattr(school, 'ocr_texts', _fake_ocr)
+        monkeypatch.setattr(school.time, 'sleep', lambda _: None)
+        saved = {}
+        monkeypatch.setattr(school, 'set_current_school', lambda st: None)
+        monkeypatch.setattr(school, 'set_current_school_duration', lambda d: saved.setdefault('dur', d))
+        monkeypatch.setattr(school, 'set_current_school_course', lambda n, a, k, c: saved.update(
+            course=n, done=c))
+
+        s._select_course_v2(source=None)
+        assert state['scrolled'] is True
+        assert state['selected'][2] == '多层梦境编织'
+        assert saved == {'dur': '90分钟', 'course': '多层梦境编织', 'done': False}
+
 
 class TestV2WorkCommission:
     """新版职业小屋 2×2 随机委托选卡与地点确认。"""

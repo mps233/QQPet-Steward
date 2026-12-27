@@ -12,6 +12,8 @@ import {
   cellAt,
   conditionText,
   attrIcon,
+  equipRingIcon,
+  laurelIcon,
   modalStarIcon,
   placeholderIcon,
   resolveStates,
@@ -413,6 +415,14 @@ export function CareerTree({ attrs, treeLines, treeTiers, equipped, dynamicOnIco
                           ) : (
                             <>
                               <img src={careerIcon(li, ti, iconColored, dynamicOnSet)} alt="" />
+                              {st === 'equipped' ? (
+                                <img
+                                  className="ct-equip-ring"
+                                  src={equipRingIcon()}
+                                  alt=""
+                                  aria-hidden="true"
+                                />
+                              ) : null}
                               {/* 「已现世但未解锁」：官方在彩色图上叠一个半透明暗圆 + 白锁。
                                   实测圆直径约为六边形的 58%（六边形 165px、圆 95px 左右）。 */}
                               {st === 'lockedKnown' ? <span className="ct-lock" /> : null}
@@ -508,7 +518,11 @@ function CareerPopup({
           <img src={careerIcon(line, tier, unlocked)} alt="" />
         </div>
         <div className="ct-card-body">
-        <h2 className="ct-card-name">{def.name}</h2>
+        <h2 className="ct-card-name">
+          <img className="ct-laurel" src={laurelIcon('l')} alt="" aria-hidden="true" />
+          <span>{def.name}</span>
+          <img className="ct-laurel" src={laurelIcon('r')} alt="" aria-hidden="true" />
+        </h2>
         <div className="ct-stars">
           {Array.from({ length: 5 }, (_, i) => (
             <img

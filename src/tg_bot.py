@@ -76,11 +76,12 @@ def blocked_reason(key: str) -> str:
 #: 枚举字段的可选值。**只用于给模型/用户提示**，真正的校验仍在
 #: `src/settings.py` 的 `validate_field`（两边不重复实现规则，避免漂移）。
 OPTIONS: dict[str, list[str]] = {
-    'school_attribute': ['力量', '智力', '魅力', '夏令营'],
+    'school_attribute': ['力量', '智力', '魅力'],
     # 档位是"短课/长课"（按课程轮播卡位选），不是分钟数：各学园时长不同
     # （进修学院实测短课 45 分钟 / 长课 135 分钟）。旧值 10/30 分钟仍能写，
     # 但会被 course_kind() 归成长课（除 10分钟），提示里不再给这两个假选项。
     'school_duration': ['短课', '长课'],
+    'school_strategy': ['收益优先', '结课图鉴优先'],
     'work_duration': ['最高单位金币', '最高工分效率', '最高单次金币',
                       '10分钟', '45分钟', '2小时', '4小时'],
     'work_refresh_mode': ['仅无目标时长', '低品质免费刷新', '免费+刷新券刷橙红', '关闭'],
@@ -98,6 +99,7 @@ LABELS: dict[str, str] = {
     'school_enabled': '启用学习',
     'school_attribute': '学习科目',
     'school_duration': '课时档位',
+    'school_strategy': '选课策略',
     'school_times': '每天学习次数',
     'work_enabled': '启用打工',
     'work_location': '打工地点',

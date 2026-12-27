@@ -177,10 +177,10 @@
 }
 .ct-attr-ico {
   position: absolute;
-  left: calc(var(--ct-cw) * 0.0018);
-  top: calc(var(--ct-cw) * 0.0018);
-  height: calc(var(--ct-cw) * 0.0535);                 /* 紧裁原图视觉等价官方 24dp 框内图标 */
-  width: calc(var(--ct-cw) * 0.0535);
+  left: 0;
+  top: 0;
+  height: calc(var(--ct-cw) * 0.0571);                 /* 官方 Kuikly 原生 72×72（24dp 框含软描边阴影） */
+  width: calc(var(--ct-cw) * 0.0571);
   object-fit: contain;
   z-index: 1;
   pointer-events: none;
@@ -435,12 +435,17 @@
   border-radius: 50% 50% 0 0;
 }
 
-/* 已展示：官方是贴合六边形边缘的锐利亮黄外框 + 柔和金色光晕 */
-.ct-node[data-on='1'] {
-  filter:
-    drop-shadow(0 0 1.4px #fff04e)
-    drop-shadow(0 0 1.4px #fff04e)
-    drop-shadow(0 0 6px rgba(255, 232, 68, 0.85));
+/* 已展示：使用官方原生金色六边形发光外框 PNG（224×238），替代 CSS drop-shadow 近似 */
+.ct-equip-ring {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 112%;
+  height: 112%;
+  transform: translate(-50%, -50%);
+  object-fit: contain;
+  pointer-events: none;
+  z-index: 2;
 }
 
 /* 占位格：只有描边的空六边形 + 大问号 */
@@ -501,7 +506,7 @@
 }
 .ct-cell-star {
   height: var(--ct-stars-h);
-  width: calc(var(--ct-stars-h) * 70 / 64);
+  width: calc(var(--ct-stars-h) * 38 / 37);
   display: block;
   flex: none;
   pointer-events: none;
@@ -603,30 +608,23 @@
   display: block;
 }
 
-/* 职业名 + 月桂叶装饰 */
+/* 职业名 + 官方原生金色月桂叶装饰 */
 .ct-card-name {
-  position: relative;
   margin: 8px 0 0;
-  text-align: center;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
   font-size: 20px;
   font-weight: 600;
   color: #2b2b2b;
 }
-.ct-card-name::before,
-.ct-card-name::after {
-  content: '🌿';
-  position: absolute;
-  top: 50%;
-  font-size: 15px;
-  opacity: 0.55;
-  transform: translateY(-50%);
-}
-.ct-card-name::before {
-  right: calc(50% + 3.2em);
-  transform: translateY(-50%) scaleX(-1);
-}
-.ct-card-name::after {
-  left: calc(50% + 3.2em);
+.ct-laurel {
+  height: 24px;
+  width: auto;
+  display: block;
+  flex: none;
+  opacity: 0.9;
 }
 
 /* 星级（弹窗用官方 Kuikly 48×48 星形 PNG） */

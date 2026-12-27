@@ -428,7 +428,7 @@ export function Onboarding({
               <div className="ob-field-grid two">
                 <label className="ob-field"><span>学习科目</span><select value={String(draft.school_attribute)}
                   disabled={!!busy} onChange={(e) => patch('school_attribute', e.target.value)}>
-                  {['力量', '智力', '魅力', '夏令营'].map((value) => <option key={value}>{value}</option>)}
+                  {['力量', '智力', '魅力'].map((value) => <option key={value}>{value}</option>)}
                 </select></label>
                 <label className="ob-field"><span>课时档位</span><select value={String(draft.school_duration)}
                   disabled={!!busy} onChange={(e) => patch('school_duration', e.target.value)}>

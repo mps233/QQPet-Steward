@@ -258,7 +258,7 @@ export function cellAt(line: number, tier: number): CareerCellDef {
  * 每次全新 profile）一直是对的，手机上一直显示第一版被裁切的旧图，
  * 看起来像"响应式坏了"。同 `lib/icons.ts` 的 ICON_VER 一个道理，只是图标目录不同。
  */
-export const CAREER_ICON_VER = '19'
+export const CAREER_ICON_VER = '20'
 
 /**
  * 图标路径。两套素材：
@@ -330,13 +330,21 @@ export const attrIcon = (kind: 'str' | 'int' | 'cha'): string =>
 export const placeholderIcon = (): string =>
   assetUrl(`/qp-icons/career/placeholder.png?v=${CAREER_ICON_VER}`)
 
-/** 矩阵格下方星级图标：从官方职业树实测图多帧对齐抠取的暖橙立体星 / 镂空金边星（70×64 零上下留白）。 */
+/** 矩阵格下方星级图标：官方 Kuikly 原生 40×40 星形 PNG（紧裁至 38×37 零上下留白）。 */
 export const starIcon = (on: boolean): string =>
   assetUrl(`/qp-icons/career/${on ? 'star_on' : 'star_off'}.png?v=${CAREER_ICON_VER}`)
 
 /** 详情弹窗星级图标：官方 Kuikly `ai_pet_job` 原生 CDN 资源（48×48）。 */
 export const modalStarIcon = (on: boolean): string =>
   assetUrl(`/qp-icons/career/${on ? 'modal_star_on' : 'modal_star_off'}.png?v=${CAREER_ICON_VER}`)
+
+/** 详情弹窗标题两侧金色月桂叶：官方 Kuikly 原生 60×120 PNG。 */
+export const laurelIcon = (side: 'l' | 'r'): string =>
+  assetUrl(`/qp-icons/career/laurel_${side}.png?v=${CAREER_ICON_VER}`)
+
+/** 已展示职业的金色六边形发光外框：官方 Kuikly 原生 224×238 PNG。 */
+export const equipRingIcon = (): string =>
+  assetUrl(`/qp-icons/career/equip_ring.png?v=${CAREER_ICON_VER}`)
 
 export const careerIcon = (
   line: number,

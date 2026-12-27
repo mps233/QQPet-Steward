@@ -29,6 +29,7 @@ DEFAULTS = {
     'emulator.device_spoof': False,
     'school.attribute': '力量',
     'school.duration': '短课',
+    'school.strategy': '收益优先',
     'school.times_per_day': 0,
     'work.location': '风铃旅社',
     'work.times_per_day': 0,
@@ -148,12 +149,14 @@ def validate_field(key: str, value):
     if key == 'work.location':
         return (True, value) if value in WORK_LOCATIONS else (False, default)
     if key == 'school.attribute':
-        return (True, value) if value in ('力量', '智力', '魅力', '夏令营') else (False, default)
+        return (True, value) if value in ('力量', '智力', '魅力') else (False, default)
     if key == 'school.duration':
         # 只区分短课/长课（按卡位选，不绑定具体分钟数：初级 10/30、高级 30/90…）。
         # 兼容旧值（10分钟=短课，其余分钟数=长课）——见 progress.course_kind
         from .progress import course_kind
         return (True, value) if course_kind(value) else (False, default)
+    if key == 'school.strategy':
+        return (True, value) if value in ('收益优先', '结课图鉴优先') else (False, default)
     if key == 'work.duration':
         return (
             (True, value)

@@ -15,8 +15,7 @@
    再把轮播归位到第一页，按 school.duration 选课：短课直接点对应框；
    长课先前滑 3 张越过短课区再点同一框位置，点后按详情面板核对"奖励<属性>+N"
    （只核对属性：数值随年级抬升不能硬比），并读「用时:XX分钟」得到**实际时长**
-   （结算按它，不预设档位表）；不通过归位重试一次；
-   学习科目=夏令营（萌芽夏令营，奖励随机属性）走卡名扫描路径
+   （结算按它，不预设档位表）；不通过归位重试一次
 5. 点击 school_start，直到页面出现 school_in 标志（进入上课）
 6. 上课中：按配置的检查间隔（schedule.check_interval）检查，直到出现 school_end 标志
 7. 点击 quit 结束，当天已学次数 +1 并持久化到 runs/school_progress.json
@@ -48,6 +47,7 @@ from src.progress import (
     record_study_finish,
     save_progress,
     set_current_school,
+    set_current_school_course,
     set_current_school_duration,
 )
 from src.scenario import CLICK_INTERVAL, DeviceScenario, NAV_TIMEOUT
@@ -74,25 +74,70 @@ INSTITUTE_ATTRIBUTE_COURSES = {
 }
 ADVANCED_STAGES = ('高级学园', '进修学院')
 
-# 课时档位（school.duration）：**按卡位选，不绑定具体分钟数**——
-# 课程轮播固定 7 张：卡 1-3 = 短课（力量/智力/魅力）、卡 4-6 = 长课（同属性顺序）、
-# 卡 7 = 萌芽夏令营。各学园的具体分钟数不同（初级 10/30、高级 30/90…），
+# 课时档位（school.duration）：**按档位选，不绑定具体分钟数**——
+# 短课 / 长课在各学园的具体分钟数不同（初级 10/30、高级 30/90、进修 45/135…），
 # 所以配置只说"要短课还是长课"，实际时长由选课后的详情面板读出来（见
-# read_course_duration），学院升级后无需改配置。
+# read_course_duration / _read_v2_bottom_detail），学院升级后无需改配置。
 SHORT_COURSE = SHORT_COURSE_IMPORT
 LONG_COURSE = LONG_COURSE_IMPORT
 DURATION_CHOICES = (SHORT_COURSE, LONG_COURSE)
 # 别名：course_kind 从 src.progress 导入（与 settings 校验共用同一份归一化逻辑）
 course_kind = course_kind_import
-# 学习科目可选值：三属性 + 夏令营（萌芽夏令营——30 分钟档、奖励随机属性+5，
-# 随机加到三属性之一，长期跑三属性逐渐拉平均；仪表盘设置页「学习科目」可选）
-ATTRIBUTE_CHOICES = ('力量', '智力', '魅力', '夏令营')
-# 30 分钟课卡名表（2026-09 初级学园实测，用于翻页后按卡名点击；未知阶段按
-# "用时:30分钟"标签位置兜底）。中级/高级/进修学院的名字待毕业后实测补充。
-COURSE30_NAMES = {
-    '初级学园': {'力量': '田径运动课', '智力': '世界地理课', '魅力': '演说表达课',
-                '夏令营': '萌芽夏令营'},
-}
+# 学习科目可选值：三属性（力量 / 智力 / 魅力）
+ATTRIBUTE_CHOICES = ('力量', '智力', '魅力')
+# 新版学园选课策略：
+# - 收益优先：同档内优先选单次奖励最高的课（如紫边隐藏职业专属课，属性/学分高 20%~25%）；
+#   未解锁隐藏职业时普通课奖励相同，自动按“未结课优先 → 卡0进阶重修”执行。
+# - 结课图鉴优先：先把同档所有未结课逐门上满拿结课证书（未结课里优先高收益专属课），
+#   全结课后再重修最高收益的课。
+STRATEGY_REWARD = '收益优先'
+STRATEGY_CATALOG = '结课图鉴优先'
+STRATEGY_CHOICES = (STRATEGY_REWARD, STRATEGY_CATALOG)
+
+
+def choose_best_v2_course(
+    candidates: list[dict],
+    target_kind: str,
+    strategy: str = STRATEGY_REWARD,
+) -> dict | None:
+    """从新版宠物学园已扫描课程列表里按档位与策略挑最优课程。
+
+    每条 candidate 含 idx / mins / completed / name / reward / scrolled。
+    未解锁隐藏职业时所有同档普通课 reward 相同，两种策略都会自然退化为
+    “逐门刷满未结课 → 全结课后重修首张”，完全自适应。
+    """
+    if not candidates:
+        return None
+    timed = [c for c in candidates if c.get('mins') is not None]
+    if timed:
+        target_m = (
+            min(c['mins'] for c in timed)
+            if target_kind == SHORT_COURSE
+            else max(c['mins'] for c in timed)
+        )
+        pool = [c for c in timed if c['mins'] == target_m]
+    else:
+        pool = list(candidates)
+
+    if strategy == STRATEGY_CATALOG:
+        # 结课图鉴优先：未结课优先 → 奖励高优先 → 靠前优先
+        return min(
+            pool,
+            key=lambda c: (
+                1 if c.get('completed') else 0,
+                -(c.get('reward') or 0),
+                c.get('idx', 0),
+            ),
+        )
+    # 收益优先（默认）：奖励高优先（吃满紫边隐藏职业专属课）→ 未结课优先 → 靠前优先
+    return min(
+        pool,
+        key=lambda c: (
+            -(c.get('reward') or 0),
+            1 if c.get('completed') else 0,
+            c.get('idx', 0),
+        ),
+    )
 # 面板标题识别规则（在选课页检测）：
 # - 初级/中级/高级学园：形如"初级学园 5年级"（年级可省略）
 # - 进修学院：形如"进修学院 研修生12" / "进修学院 研修生Ⅰ"，真实 OCR 常把编号
@@ -144,10 +189,13 @@ class SchoolScenario(DeviceScenario):
                 f'config.yaml 中 school.duration 配置无效: {self.cfg.school.duration!r}，'
                 f'应为 {"/".join(DURATION_CHOICES)}（短课=卡1-3，长课=卡4-6）'
             )
+        self.strategy = getattr(self.cfg.school, 'strategy', STRATEGY_REWARD) or STRATEGY_REWARD
+        if self.strategy not in STRATEGY_CHOICES:
+            self.strategy = STRATEGY_REWARD
         # 最近一次选课前识别到的学园阶段（resolve_course_box 里更新，供选卡参考）
         self._stage: str | None = None
-        # 本次选课目标档位（select_course 里确定：夏令营固定走长课卡位），
-        # 供选课走哪条路径（短课直接点框 / 长课先前滑 3 张）与结算回退用
+        # 本次选课目标档位（select_course 里确定），
+        # 供选课走哪条路径与结算回退用
         self._session_kind = self.duration
         # 详情面板实际读到的课时时长（read_course_duration）：各学园档位不同
         # （初级 10/30、高级 30/90…），结算以实际值为准，读不到才按档位回退估计
@@ -278,7 +326,7 @@ class SchoolScenario(DeviceScenario):
                 raise RuntimeError('毕业面板关闭后未找到 back 按钮')
             time.sleep(CLICK_INTERVAL)
 
-    # 课程轮播固定 7 张：卡 1-3 = 短课（力量/智力/魅力）、卡 4-6 = 长课、卡 7 = 夏令营。
+    # 旧版轮播：卡 1-3 = 短课（力量/智力/魅力）、卡 4-6 = 长课。
     # 长课 = 从第一页再前滑这么多张（3 张短课之后就是长课区）。
     LONG_COURSE_DRAG_STEPS = 3
 
@@ -317,17 +365,18 @@ class SchoolScenario(DeviceScenario):
         best.sort(key=lambda b: (b[1] // 100, b[0]))
         return best
 
-    def _read_v2_bottom_detail(self, screen=None, source=None) -> tuple[int | None, bool, str]:
-        """读取新版选课面板底部详情栏：(时长分钟数, 是否已结课, 课程名)。"""
+    def _read_v2_bottom_detail(self, screen=None, source=None) -> tuple[int | None, bool, str, int | None]:
+        """读取新版选课面板底部详情栏：(时长分钟数, 是否已结课, 课程名, 奖励数值)。"""
         if screen is None:
             screen = self.screen()
-        h = screen.shape[0]
+        h, w = screen.shape[:2]
         bot = screen[int(h * 0.78):]
         rows = ocr_texts(bot)
         mins: int | None = None
         completed = False
         name = ''
-        for t, _x, y, _s in sorted(rows, key=lambda r: (r[2], r[1])):
+        rewards: list[int] = []
+        for t, x, y, _s in sorted(rows, key=lambda r: (r[2], r[1])):
             flat = t.replace(' ', '')
             if '已结课' in flat or '进阶学习' in flat:
                 completed = True
@@ -347,6 +396,12 @@ class SchoolScenario(DeviceScenario):
                     and any('\u4e00' <= ch <= '\u9fff' for ch in flat)
                     and not any(k in flat for k in ('已完成', '已结课', '课时', '分钟', '小时', '获得'))):
                 name = flat
+            # 奖励区在底部下半段左侧（排除消耗行的 "-N" 与右侧按钮）
+            if y >= bot.shape[0] * 0.45 and x < w * 0.65:
+                for rm in re.findall(r'[+＋](\d{1,4})', flat):
+                    val = int(rm)
+                    if val > 0:
+                        rewards.append(val)
         if source is not None and not completed:
             if self.dev.find_xpath('//*[@content-desc="进阶学习"]', source):
                 completed = True
@@ -362,25 +417,23 @@ class SchoolScenario(DeviceScenario):
             capture_pet_from_outdoor_screen(screen, cta_cy=cta_cy)
         except Exception:
             pass
-        return mins, completed, name
+        reward = max(rewards) if rewards else None
+        return mins, completed, name, reward
 
     def _select_course_v2(self, source=None) -> None:
-        """新版宠物学园选课：切属性页签（智力/力量/魅力）→ 扫网格卡片按短课/长课挑课。"""
+        """新版宠物学园选课：切属性页签（智力/力量/魅力）→ 扫网格卡片（长课含下滑第 7 张隐藏职业课）按策略挑课。"""
         screen = self.screen()
         stage = self._detect_stage(ocr_texts(screen[: screen.shape[0] // 2]))
         if stage:
             self._stage = stage
             set_current_school(stage)
         tab_attr = self.attribute
-        if tab_attr not in ('智力', '力量', '魅力'):
-            # 新版学园不再有独立夏令营卡，按三属性轮换兜底以保持老配置可用
-            tab_attr = ('力量', '智力', '魅力')[int(time.time() // 60) % 3]
-            log(f'新版宠物学园已无「{self.attribute}」独立课，改选「{tab_attr}」页签')
         self._session_kind = self.duration
+        strategy = getattr(self, 'strategy', STRATEGY_REWARD) or STRATEGY_REWARD
         tab_hit = self.see(f'school_tab_{tab_attr}', None, source)
         if not tab_hit:
             raise RuntimeError(f'新版宠物学园未找到「{tab_attr}」属性页签')
-        log(f'新版宠物学园({self._stage or "未知"}): 切换到「{tab_attr}」页签')
+        log(f'新版宠物学园({self._stage or "未知"}): 切换到「{tab_attr}」页签（策略: {strategy}）')
         self.click(tab_hit[0], tab_hit[1])
         time.sleep(1.0)
 
@@ -388,90 +441,139 @@ class SchoolScenario(DeviceScenario):
         cards = self._v2_course_cards(source)
         if not cards:
             # 只有 1 张或结构读不到时直接用默认已选中的第一张
-            mins, completed, name = self._read_v2_bottom_detail(source=source)
+            mins, completed, name, _rew = self._read_v2_bottom_detail(source=source)
             if mins:
                 self._detected_duration = f'{mins}分钟'
             log(f'选课（默认首卡）: {name or tab_attr}，时长 {self._effective_duration()}'
                 + ('（已结课重修）' if completed else ''))
             set_current_school_duration(self._effective_duration())
+            if name:
+                set_current_school_course(name, tab_attr, self.duration, completed)
             self.handle_low_stat_dialog(source)
             return
 
-        # 切页签后游戏自动选中第 0 张卡
-        mins0, done0, name0 = self._read_v2_bottom_detail(source=source)
-        picked_idx = 0
-        best = (0, mins0, done0, name0)  # (idx, mins, completed, name)
+        # 切页签后游戏可能记忆上次选中的卡（不一定是第 0 张），显式点第 0 张确保基线准确
+        c0x1, c0y1, c0x2, c0y2 = cards[0]
+        self.click((c0x1 + c0x2) // 2, (c0y1 + c0y2) // 2)
+        time.sleep(0.55)
+        cur_src = self.dev.hierarchy()
+        mins0, done0, name0, rew0 = self._read_v2_bottom_detail(source=cur_src)
+        candidates: list[dict] = [{
+            'idx': 0, 'mins': mins0, 'completed': done0, 'name': name0,
+            'reward': rew0, 'scrolled': False, 'bounds': cards[0],
+        }]
+        picked_key = (False, 0)
+        scrolled = False
 
         if self.duration == SHORT_COURSE:
-            # 短课：首卡通常已是短课；若首卡已结课则顺带检查第 1~2 张有没有同档未结课（顺手拿结课图鉴）
-            if done0 and len(cards) > 1:
-                for idx in range(1, min(len(cards), 3)):
-                    x1, y1, x2, y2 = cards[idx]
-                    self.click((x1 + x2) // 2, (y1 + y2) // 2)
-                    time.sleep(0.7)
-                    picked_idx = idx
-                    cur_src = self.dev.hierarchy()
-                    m, d, n = self._read_v2_bottom_detail(source=cur_src)
-                    if m is not None and (mins0 is None or m <= mins0):
-                        if not d or (best[1] is not None and m < best[1]):
-                            best = (idx, m, d, n)
-                            if not d:
-                                break
-        else:
-            # 长课：先试第 2 张（进修学院实测 0~1 为短课、2~5 为长课），再扫其余卡找最长档
-            order = list(range(2, len(cards))) + ([1] if len(cards) > 1 else [])
-            for idx in order:
+            # 短课排在网格前段（各学园 1~3 门），扫同档短课，遇到更长时长立刻停止
+            for idx in range(1, len(cards)):
                 x1, y1, x2, y2 = cards[idx]
                 self.click((x1 + x2) // 2, (y1 + y2) // 2)
-                time.sleep(0.7)
-                picked_idx = idx
+                time.sleep(0.55)
+                picked_key = (False, idx)
                 cur_src = self.dev.hierarchy()
-                m, d, n = self._read_v2_bottom_detail(source=cur_src)
-                if m is None:
-                    continue
-                cur_best_m = best[1] or 0
-                if m > cur_best_m or (m == cur_best_m and best[2] and not d):
-                    best = (idx, m, d, n)
-                # 已找到比首卡更长且未结课的卡，无需继续翻完所有卡
-                if mins0 is not None and m > mins0 and not d:
+                m, d, n, r = self._read_v2_bottom_detail(source=cur_src)
+                if m is not None and mins0 is not None and m > mins0:
                     break
+                candidates.append({
+                    'idx': idx, 'mins': m, 'completed': d, 'name': n,
+                    'reward': r, 'scrolled': False, 'bounds': cards[idx],
+                })
+        else:
+            # 长课：扫完首屏其余卡（含中级第 6 张隐藏职业专属课）
+            seen_names = {name0} if name0 else set()
+            for idx in range(1, len(cards)):
+                x1, y1, x2, y2 = cards[idx]
+                self.click((x1 + x2) // 2, (y1 + y2) // 2)
+                time.sleep(0.55)
+                picked_key = (False, idx)
+                cur_src = self.dev.hierarchy()
+                m, d, n, r = self._read_v2_bottom_detail(source=cur_src)
+                if n:
+                    seen_names.add(n)
+                candidates.append({
+                    'idx': idx, 'mins': m, 'completed': d, 'name': n,
+                    'reward': r, 'scrolled': False, 'bounds': cards[idx],
+                })
 
-        if picked_idx != best[0]:
-            x1, y1, x2, y2 = cards[best[0]]
+            # 若首屏已满 6 张（如高级学园 3短+3长+第7张紫边职业专属课），顺手下滑一屏看有无第 3 行
+            if len(cards) >= 6:
+                gx1 = min(b[0] for b in cards)
+                gy1 = min(b[1] for b in cards)
+                gx2 = max(b[2] for b in cards)
+                gy2 = max(b[3] for b in cards)
+                gcx = (gx1 + gx2) // 2
+                before_scr = self.screen()
+                before_mid = tuple(t for t, _, _, _ in ocr_texts(before_scr[gy1:gy2]))
+                self.dev.drag(gcx, gy2 - 80, gcx, gy1 + 80, 0.5)
+                time.sleep(0.65)
+                after_scr = self.screen()
+                after_mid = tuple(t for t, _, _, _ in ocr_texts(after_scr[gy1:gy2]))
+                if after_mid != before_mid:
+                    scrolled = True
+                    cards_after = self._v2_course_cards(self.dev.hierarchy())
+                    if cards_after:
+                        max_row = max(b[1] // 100 for b in cards_after)
+                        bottom_cards = [b for b in cards_after if b[1] // 100 == max_row]
+                        for offset, b in enumerate(bottom_cards):
+                            x1, y1, x2, y2 = b
+                            self.click((x1 + x2) // 2, (y1 + y2) // 2)
+                            time.sleep(0.55)
+                            extra_idx = len(cards) + offset
+                            picked_key = (True, extra_idx)
+                            cur_src = self.dev.hierarchy()
+                            m, d, n, r = self._read_v2_bottom_detail(source=cur_src)
+                            if n and n in seen_names:
+                                continue
+                            if n:
+                                seen_names.add(n)
+                            candidates.append({
+                                'idx': extra_idx, 'mins': m, 'completed': d, 'name': n,
+                                'reward': r, 'scrolled': True, 'bounds': b,
+                            })
+
+        best = choose_best_v2_course(candidates, self.duration, strategy) or candidates[0]
+        target_key = (bool(best['scrolled']), best['idx'])
+
+        if scrolled and not best['scrolled']:
+            gx1 = min(b[0] for b in cards)
+            gy1 = min(b[1] for b in cards)
+            gx2 = max(b[2] for b in cards)
+            gy2 = max(b[3] for b in cards)
+            gcx = (gx1 + gx2) // 2
+            self.dev.drag(gcx, gy1 + 80, gcx, gy2 - 80, 0.5)
+            time.sleep(0.65)
+            x1, y1, x2, y2 = best['bounds']
             self.click((x1 + x2) // 2, (y1 + y2) // 2)
-            time.sleep(0.7)
+            time.sleep(0.55)
+        elif picked_key != target_key:
+            x1, y1, x2, y2 = best['bounds']
+            self.click((x1 + x2) // 2, (y1 + y2) // 2)
+            time.sleep(0.55)
 
-        if best[1]:
-            self._detected_duration = f'{best[1]}分钟'
-        log(f'选课完成: [{tab_attr}] {best[3] or f"卡{best[0] + 1}"}，'
-            f'档位 {self.duration}，实际时长 {self._effective_duration()}'
-            + ('（已结课重修）' if best[2] else ''))
+        if best['mins']:
+            self._detected_duration = f"{best['mins']}分钟"
+        best_label = best['name'] or f"卡{best['idx'] + 1}"
+        rew_tag = f"，奖励+{best['reward']}" if best.get('reward') else ''
+        log(f"选课完成: [{tab_attr}] {best_label}，"
+            f"档位 {self.duration}，实际时长 {self._effective_duration()}{rew_tag}"
+            + ('（已结课重修）' if best['completed'] else ''))
         set_current_school_duration(self._effective_duration())
+        if best['name']:
+            set_current_school_course(best['name'], tab_attr, self.duration, bool(best['completed']))
         # 选定具体课程后再检体力/清洁不足（不同档位消耗不同）
         self.handle_low_stat_dialog()
 
     def select_course(self) -> None:
-        """选课：新版宠物学园走属性页签 + 课程网格（_select_course_v2）；旧版保留 7 卡轮播逻辑。"""
+        """选课：新版宠物学园走属性页签 + 课程网格（_select_course_v2）；旧版保留 6 卡轮播逻辑。"""
         source = self.dev.hierarchy()
         if self._in_v2_school_panel(source):
             self._select_course_v2(source)
             return
         box = self.resolve_course_box()
         kind = self.duration
-        if self.attribute == '夏令营':
-            # 萌芽夏令营固定第 7 张卡：走卡名扫描（不按属性选框）
-            kind = LONG_COURSE
         self._session_kind = kind
-        self.reset_select_boxes(drags=3)
-        if self.attribute == '夏令营':
-            name = COURSE30_NAMES.get(self._stage or '', {}).get(self.attribute, '')
-            for attempt in (1, 2):
-                if name and self._click_card_by_name(name) and self.verify_course_selected():
-                    set_current_school_duration(self._effective_duration())
-                    return
-                log('夏令营卡未点中，归位重试' if attempt == 1 else '夏令营卡仍未点中')
-                self.reset_select_boxes(drags=3)
-            raise RuntimeError(f'夏令营卡未定位（阶段 {self._stage!r}），本轮放弃')
         if not box:
             raise RuntimeError(f'未解析到课程选择框（{self.attribute}），本轮放弃')
         for attempt in (1, 2):
@@ -511,45 +613,6 @@ class SchoolScenario(DeviceScenario):
     def _drag_card_step(self) -> None:
         """慢速小步前滑约 1 张卡（332px；慢拖惯性小、步进稳定，实测 1 步 1 张）。"""
         self.dev.drag(920, 1336, 588, 1336, 0.8)
-
-    def _card_row_results(self) -> list[tuple[str, int, int, float]]:
-        """卡片行区域 OCR：等待惯性滑动结束（连续两帧一致）再返回，避免点空。"""
-        prev = None
-        results = []
-        for _ in range(5):
-            results = ocr_texts(self.screen())
-            row = tuple(sorted((t, x, y) for t, x, y, _ in results
-                               if 1300 < y < 1570))
-            if row == prev:
-                return results
-            prev = row
-            time.sleep(0.35)
-        return results
-
-    def _click_card_by_name(self, name: str, max_steps: int = 6) -> bool:
-        """在课程轮播里小步前滑扫描，找到卡名含 name 的卡就点击。
-
-        每步只滑约 1 张卡（慢拖，惯性小、步进稳定）；两次检测画面不变说明
-        已到轮播尽头，放弃返回 False（说明卡名表与游戏不一致，需更新）。
-        """
-        prev = None
-        for i in range(max_steps + 1):
-            results = self._card_row_results()
-            hits = [(x, y) for t, x, y, _ in results
-                    if name in t and 1300 < y < 1570]
-            if hits:
-                x, y = hits[0]
-                log(f'点击课程卡「{name}」({x}, {y + 30})')
-                self.click(x, y + 30)
-                return True
-            sig = tuple(sorted((t, x) for t, x, y, _ in results if 1300 < y < 1570))
-            if sig == prev:
-                log(f'已滑到轮播尽头仍未见到「{name}」')
-                return False
-            prev = sig
-            log(f'当前页未见「{name}」，小步前滑继续找 ({i + 1})')
-            self._drag_card_step()
-        return False
 
     # 详情面板的"用时:XX分钟"标签。**要求标签后紧跟冒号**再是数字——
     # 早期用 (?:用时|时长|时间)\D{0,4}(\d+) 放宽匹配，会把同屏别的行（如
@@ -614,12 +677,8 @@ class SchoolScenario(DeviceScenario):
                 continue
             band = ''.join(tt.replace(' ', '') for tt, xx, yy, _ in results
                            if abs(yy - y) <= 70)
-            if self.attribute == '夏令营':
-                m = re.search(r'奖励随机属性[+＋]?(\d)', band)
-                ok = bool(m)
-            else:
-                m = re.search(r'奖励(力量|智力|魅力)[+＋]?(\d)', band)
-                ok = bool(m) and m.group(1) == self.attribute
+            m = re.search(r'奖励(力量|智力|魅力)[+＋]?(\d)', band)
+            ok = bool(m) and m.group(1) == self.attribute
             if ok:
                 # 只核对"奖励属性是否与所选科目一致"；实际时长从面板读（见上）
                 actual = self.read_course_duration(results)
@@ -637,8 +696,8 @@ class SchoolScenario(DeviceScenario):
         return False
 
 
-    def resolve_course_box(self) -> str | None:
-        """OCR 上半屏识别学园阶段，返回该点哪个课程选择框（夏令营课不用选框，返回 None）。
+    def resolve_course_box(self) -> str:
+        """OCR 上半屏识别学园阶段，返回该点哪个课程选择框。
 
         初级/中级学园课程顺序固定 力量/智力/魅力 -> 第一/二/三框；
         高级学园固定 魅力/力量/智力；进修学院固定 力量/魅力/智力。
@@ -652,10 +711,6 @@ class SchoolScenario(DeviceScenario):
             # 学习开始时把当前学园持久化到 school_progress.json（不一致才更新；
             # 结算时长以"课时时长"（duration 字段）为准，学园仅作旧会话兜底）
             set_current_school(stage)
-        if self.attribute == '夏令营':
-            # 萌芽夏令营（随机属性+5）不按属性定位选择框，走 30 分钟卡名扫描路径
-            log(f'学园阶段: {stage or "未识别"}，科目=夏令营（萌芽夏令营，30分钟随机属性+5）')
-            return None
         if stage == '进修学院':
             box = INSTITUTE_ATTRIBUTE_COURSES[self.attribute]
             log(f'学园阶段: {stage}，课程顺序 力量/魅力/智力，{self.attribute} -> {box}')

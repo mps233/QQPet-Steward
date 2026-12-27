@@ -12,7 +12,7 @@ import { SortableContext, arrayMove, useSortable, verticalListSortingStrategy } 
 import { useEffect, useMemo, useState } from 'react'
 import { applyOptim, effectiveValue, reconcile, rollbackOptim } from '../lib/optimistic'
 import { taskListSnapshot } from '../lib/task-list'
-import { schoolCourseName } from '../lib/school-course'
+import { liveSchoolCourseLabel } from '../lib/school-course'
 import { useWhatsNew } from '../lib/useWhatsNew'
 import { NewChip } from './NewChip'
 import {
@@ -224,8 +224,8 @@ export function TaskList({
   const loop = keys.filter(isLoopTask)
   const rest = keys.filter((k) => !isLoopTask(k))
   const places: Record<string, string> = {
-    school: schoolCourseName(
-      data.progress.school?.school,
+    school: liveSchoolCourseLabel(
+      data.progress.school,
       data.editable?.school_attribute,
       data.editable?.school_duration,
     ),

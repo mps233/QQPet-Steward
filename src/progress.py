@@ -159,8 +159,8 @@ def course_seconds(desc: str | None) -> int | None:
     return None
 
 
-# 课时档位：只分"短课/长课"（按课程轮播卡位选），不绑定具体分钟数——
-# 卡 1-3=短课、卡 4-6=长课、卡 7=夏令营（各学园时长不同：初级 10/30、高级 30/90…）
+# 课时档位：只分"短课/长课"，不绑定具体分钟数——
+# 各学园时长不同（初级 10/30、高级 30/90、进修 45/135…）
 SHORT_COURSE = '短课'
 LONG_COURSE = '长课'
 # 旧配置兼容：早期按具体分钟数配置。10 分钟=短课，其余（>10分钟）=长课。
@@ -218,6 +218,26 @@ def get_current_school_duration() -> str | None:
 def set_current_school_duration(duration: str) -> None:
     """学习开始时记录本次课时时长（school.duration）：跨天时总是落盘，否则值变化才写。"""
     progress_store.set_daily_field(SCHOOL_PROGRESS_FILE, 'duration', duration)
+
+
+def set_current_school_course(
+    course: str,
+    attribute: str,
+    kind: str,
+    completed: bool = False,
+) -> None:
+    """记录最近一次新版学园选中的真实课程名与归属（供仪表盘展示当前课程）。"""
+    data = progress_store.read_raw(SCHOOL_PROGRESS_FILE)
+    data, day_changed = progress_store.normalize(data)
+    updates = {
+        'course': str(course or '').strip(),
+        'course_attr': str(attribute or '').strip(),
+        'course_kind': str(kind or '').strip(),
+        'course_completed': bool(completed),
+    }
+    if day_changed or any(data.get(k) != v for k, v in updates.items()):
+        data.update(updates)
+        progress_store.write_raw(SCHOOL_PROGRESS_FILE, data)
 
 
 def get_current_work_duration() -> str | None:

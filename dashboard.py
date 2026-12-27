@@ -814,11 +814,21 @@ def load_progress() -> dict:
         d = read_json(name)
         return d if d.get('date') == today else zero
 
+    school_raw = read_json('school_progress.json')
+    if school_raw.get('date') == today:
+        school_today = school_raw
+    else:
+        # 跨天未开课时次数/累计秒数归零，但当前学园阶段与最近课程元数据不随零点消失
+        school_today = {'learned': 0, 'study_secs': 0}
+        for _k in ('school', 'course', 'course_attr', 'course_kind', 'course_completed'):
+            if _k in school_raw and school_raw[_k] is not None:
+                school_today[_k] = school_raw[_k]
+
     return {
         'visit': today_of('visit_progress.json', {'learned': 0}),
         'pk': today_of('pk_progress.json', {'learned': 0}),
         'work': today_of('work_progress.json', {'learned': 0}),
-        'school': today_of('school_progress.json', {'learned': 0, 'study_secs': 0}),
+        'school': school_today,
         'adventure': today_of('adventure_progress.json', {'learned': 0}),
         'exp_daily': today_of('exp_daily_progress.json', {'done': False}),
     }
@@ -1480,6 +1490,7 @@ def editable_snapshot() -> dict:
         # （10分钟=短课，其余分钟数=长课），前端下拉只有短课/长课两项，
         # 原样回填会让 select 落空、显示成第一项，与真正生效的档位对不上。
         'school_duration': (_course_kind(school.get('duration')) or '短课'),
+        'school_strategy': str(school.get('strategy') or '收益优先'),
         'school_times': school.get('times_per_day', 0),
         'work_location': work.get('location'),
         'work_locations': locations,
@@ -1654,6 +1665,7 @@ def _apply_settings(updates: dict) -> dict:
         'task_order': ('tasks.order', None),
         'school_attribute': ('school.attribute', None),
         'school_duration': ('school.duration', None),
+        'school_strategy': ('school.strategy', None),
         'school_times': ('school.times_per_day', 'int'),
         'visit_times': ('visit.times_per_day', 'int'),
         'touch_seconds': ('touch.pet_seconds', 'int'),

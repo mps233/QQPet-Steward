@@ -157,6 +157,11 @@ export interface TaskProgress {
   done?: boolean
   /** 最近从选课面板识别到的学园阶段 */
   school?: string
+  /** 最近一次新版学园实际选中的课程名与归属 */
+  course?: string
+  course_attr?: string
+  course_kind?: string
+  course_completed?: boolean
   study_secs?: number
   work_secs?: number
   duration?: string

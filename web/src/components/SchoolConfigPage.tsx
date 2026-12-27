@@ -1,6 +1,6 @@
 import type { Data } from '../api'
 import { assetUrl } from '../lib/connection'
-import { schoolCourseName } from '../lib/school-course'
+import { liveSchoolCourseLabel, schoolDurationMinutes } from '../lib/school-course'
 import { Switch } from './form'
 import {
   IconBolt,
@@ -69,12 +69,14 @@ export function SchoolConfigPage({
   const ed = data.editable ?? {}
   const td = data.today_duration
   const prog = data.progress?.school
-  const stage = prog?.school || '进修学院'
+  const stage = prog?.school || ''
+  const stageMins = schoolDurationMinutes(stage)
   const learned = prog?.learned ?? 0
 
   const schoolEnabled = boolOf(ed, 'school_enabled')
   const rawAttr = strOf(ed, 'school_attribute', '智力')
   const duration = strOf(ed, 'school_duration', '短课')
+  const strategy = strOf(ed, 'school_strategy', '收益优先')
   const schoolTimes = numOf(ed, 'school_times', 0)
   const studyQuota = numOf(ed, 'study_quota_hours', 5)
   const coinThreshold = numOf(ed, 'coin_threshold', 2000)
@@ -89,9 +91,12 @@ export function SchoolConfigPage({
 
   const activeSubject: SubjectTab =
     rawAttr === '力量' || rawAttr === '魅力' ? rawAttr : '智力'
-  const isCamp = rawAttr === '夏令营'
 
-  const courseName = schoolCourseName(stage, rawAttr, duration)
+  const courseName = liveSchoolCourseLabel(prog, activeSubject, duration)
+  const liveMatched =
+    !!prog?.course &&
+    prog.course_attr === activeSubject &&
+    prog.course_kind === duration
   const learnMin = td?.learn_min ?? 0
   const quotaMin = Math.max(60, studyQuota * 60)
   const effPct = td?.eff_pct ?? 100
@@ -107,7 +112,7 @@ export function SchoolConfigPage({
       headerPlaque={
         <div className="oc-chalk-overlay">
           <div className="oc-chalk-pill-slot">
-            <span className="oc-chalk-pill-text">{stage}</span>
+            <span className="oc-chalk-pill-text">{stage || '宠物学园'}</span>
           </div>
           <div className="oc-chalk-title-slot">
             <h1 className="oc-chalk-title">学习设置</h1>
@@ -131,7 +136,7 @@ export function SchoolConfigPage({
       folderTabs={
         <div className="oc-folder-tabs" role="tablist" aria-label="学习科目">
           {SUBJECT_TABS.map((t) => {
-            const isActive = !isCamp && activeSubject === t.key
+            const isActive = activeSubject === t.key
             return (
               <button
                 key={t.key}
@@ -150,42 +155,56 @@ export function SchoolConfigPage({
       }
       sheetContent={
         <div className="oc-paper-flow">
-          {/* 1. 课程档位 */}
+          {/* 1. 课程档位与选课策略 */}
           <div className="oc-sec">
             <div className="oc-sec-head">
               <span className="oc-sec-title">课程档位</span>
-              <span className="oc-sec-note">当前：{rawAttr}</span>
+              <span className="oc-sec-note">{stage || '按学园自动识别时长'}</span>
             </div>
-            <div className="oc-seg-grid cols-3" role="group" aria-label="课程档位">
+            <div className="oc-seg-grid cols-2" role="group" aria-label="课程档位">
               <button
                 type="button"
-                className={'oc-seg-btn' + (!isCamp && duration === '短课' ? ' on' : '')}
-                onClick={() => {
-                  const patch: Record<string, unknown> = { school_duration: '短课' }
-                  if (isCamp) patch.school_attribute = activeSubject
-                  void onSave(patch)
-                }}
+                className={'oc-seg-btn' + (duration === '短课' ? ' on' : '')}
+                onClick={() => void onSave({ school_duration: '短课' })}
               >
-                短课 · 45分
+                {stageMins ? `短课 · ${stageMins[0]}分` : '短课'}
               </button>
               <button
                 type="button"
-                className={'oc-seg-btn' + (!isCamp && duration === '长课' ? ' on' : '')}
-                onClick={() => {
-                  const patch: Record<string, unknown> = { school_duration: '长课' }
-                  if (isCamp) patch.school_attribute = activeSubject
-                  void onSave(patch)
-                }}
+                className={'oc-seg-btn' + (duration === '长课' ? ' on' : '')}
+                onClick={() => void onSave({ school_duration: '长课' })}
               >
-                长课 · 135分
+                {stageMins ? `长课 · ${stageMins[1]}分` : '长课'}
+              </button>
+            </div>
+            <div className="oc-sec-head" style={{ marginTop: 10 }}>
+              <span className="oc-sec-title">选课策略</span>
+              <span className="oc-sec-note">
+                {strategy === '结课图鉴优先'
+                  ? '先刷满未结课拿证书'
+                  : '优先紫边职业专属课'}
+              </span>
+            </div>
+            <div className="oc-seg-grid cols-2" role="group" aria-label="选课策略">
+              <button
+                type="button"
+                className={'oc-seg-btn' + (strategy !== '结课图鉴优先' ? ' on' : '')}
+                onClick={() => void onSave({ school_strategy: '收益优先' })}
+              >
+                收益优先
               </button>
               <button
                 type="button"
-                className={'oc-seg-btn' + (isCamp ? ' on' : '')}
-                onClick={() => void onSave({ school_attribute: '夏令营' })}
+                className={'oc-seg-btn' + (strategy === '结课图鉴优先' ? ' on' : '')}
+                onClick={() => void onSave({ school_strategy: '结课图鉴优先' })}
               >
-                夏令营
+                结课图鉴优先
               </button>
+            </div>
+            <div className="oc-field-tip" style={{ paddingTop: 2 }}>
+              {strategy === '结课图鉴优先'
+                ? '先把同档未结课逐门上满拿结课证书，全结课后再重修高收益课；未解锁隐藏职业自动上普通课。'
+                : '同档优先奖励最高的紫边隐藏职业专属课（收益+20%~25%）；未解锁隐藏职业自动按普通课逐门结课。'}
             </div>
           </div>
 
@@ -309,12 +328,16 @@ export function SchoolConfigPage({
       /* 底部固定短卡片（1:1 保持官方高度与内部排版，绝不扩展） */
       petAvatarUrl={data.pet_avatar}
       detailTitle={courseName}
-      detailSub={`今日 ${learned} 次`}
+      detailSub={
+        liveMatched && prog?.course_completed
+          ? `今日 ${learned} 次 · 进阶重修`
+          : `今日 ${learned} 次`
+      }
       detailMeta={
         <>
           <span className="oc-meta-item">
             <IconClock />
-            {isCamp ? '夏令营' : duration === '长课' ? '135分钟' : '45分钟'}
+            {stageMins ? `${duration === '长课' ? stageMins[1] : stageMins[0]}分钟` : duration}
           </span>
           <span className="oc-meta-item">
             <img src={assetUrl('/qp-icons/official/cap_coin.png')} alt="" />

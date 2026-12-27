@@ -15,7 +15,7 @@ try {
     '--module', 'esnext', '--target', 'es2020',
     '--moduleResolution', 'bundler', '--outDir', out,
   ], { stdio: 'pipe' })
-  const { schoolCourseName } = await import(pathToFileURL(join(out, 'school-course.js')).href)
+  const { schoolCourseName, schoolDurationMinutes, liveSchoolCourseLabel } = await import(pathToFileURL(join(out, 'school-course.js')).href)
 
   const instituteCards = [
     ['力量', '短课', '领航员特训'],
@@ -24,7 +24,6 @@ try {
     ['力量', '长课', '宗师格斗特训'],
     ['魅力', '长课', '歌剧院首席带演'],
     ['智力', '长课', '策略模拟推演'],
-    ['夏令营', '长课', '云顶夏令营'],
   ]
   for (const [attribute, duration, expected] of instituteCards) {
     assert.equal(
@@ -41,21 +40,18 @@ try {
     ['初级学园', '力量', '长课', '田径运动课'],
     ['初级学园', '智力', '长课', '世界地理课'],
     ['初级学园', '魅力', '长课', '演说表达课'],
-    ['初级学园', '夏令营', '长课', '萌芽夏令营'],
     ['中级学园', '力量', '短课', '障碍挑战课'],
     ['中级学园', '智力', '短课', '机器人拆解课'],
     ['中级学园', '魅力', '短课', '舞台表演课'],
     ['中级学园', '力量', '长课', '野外探险课'],
     ['中级学园', '智力', '长课', '星空观察课'],
     ['中级学园', '魅力', '长课', '料理实验课'],
-    ['中级学园', '夏令营', '长课', '奇想夏令营'],
     ['高级学园', '魅力', '短课', '魅力穿搭课'],
     ['高级学园', '力量', '短课', '武术身法课'],
     ['高级学园', '智力', '短课', '爪爪算法课'],
     ['高级学园', '智力', '长课', '梦境编剧课'],
     ['高级学园', '力量', '长课', '力量觉醒课'],
     ['高级学园', '魅力', '长课', '舞台导演课'],
-    ['高级学园', '夏令营', '长课', '星辉夏令营'],
   ]
   for (const [stage, attribute, duration, expected] of otherSchoolCards) {
     assert.equal(
@@ -78,21 +74,6 @@ try {
     )
   }
 
-  const summerCamps = [
-    ['初级学园', '萌芽夏令营'],
-    ['中级学园', '奇想夏令营'],
-    ['高级学园', '星辉夏令营'],
-    ['进修学院', '云顶夏令营'],
-  ]
-  for (const [stage, expected] of summerCamps) {
-    for (const duration of ['短课', '长课', '45分钟', undefined, null, {}]) {
-      assert.equal(
-        schoolCourseName(stage, '夏令营', duration),
-        expected,
-        'the seventh card is independent of the regular course duration',
-      )
-    }
-  }
   assert.equal(
     schoolCourseName(' 进修学院\n', '\t魅力 ', ' 长课 '),
     '歌剧院首席带演',
@@ -106,7 +87,6 @@ try {
       'unmapped stages retain the selected attribute and kind without guessing a title',
     )
   }
-  assert.equal(schoolCourseName('未知学院', ' 夏令营 ', ' 长课 '), '夏令营 · 长课')
 
   for (const duration of ['45分钟', '90分钟', 45, '', undefined, null, {}]) {
     assert.equal(
@@ -141,7 +121,38 @@ try {
     'object stringification cannot create a recognized course',
   )
 
-  console.log('School course: complete catalog, obsolete name guards, duration guards and malformed data checks passed')
+  assert.deepEqual(schoolDurationMinutes('初级学园'), [10, 30])
+  assert.deepEqual(schoolDurationMinutes('中级学园'), [20, 60])
+  assert.deepEqual(schoolDurationMinutes('高级学园'), [30, 90])
+  assert.deepEqual(schoolDurationMinutes('进修学院'), [45, 135])
+  assert.deepEqual(schoolDurationMinutes(' 中级学园 '), [20, 60])
+  for (const stage of ['', '未知学院', undefined, null, {}, 0]) {
+    assert.equal(
+      schoolDurationMinutes(stage),
+      null,
+      'unrecognized or empty stages do not guess another academy duration',
+    )
+  }
+
+  assert.equal(
+    liveSchoolCourseLabel(
+      { course: '黑白影像美学', course_attr: '魅力', course_kind: '短课' },
+      '魅力',
+      '短课',
+    ),
+    '黑白影像美学',
+  )
+  assert.equal(
+    liveSchoolCourseLabel(
+      { course: '黑白影像美学', course_attr: '魅力', course_kind: '短课' },
+      '智力',
+      '长课',
+    ),
+    '智力 · 长课',
+  )
+  assert.equal(liveSchoolCourseLabel(undefined, '力量', '短课'), '力量 · 短课')
+
+  console.log('School course: complete catalog, stage durations, live labels, obsolete name guards, duration guards and malformed data checks passed')
 } finally {
   rmSync(out, { recursive: true, force: true })
 }
