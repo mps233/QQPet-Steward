@@ -1,5 +1,5 @@
 import type { Data } from '../api'
-import { assetUrl } from '../lib/connection'
+import { icon } from '../lib/icons'
 import { liveSchoolCourseLabel, schoolDurationMinutes } from '../lib/school-course'
 import { Switch } from './form'
 import {
@@ -340,7 +340,7 @@ export function SchoolConfigPage({
             {stageMins ? `${duration === '长课' ? stageMins[1] : stageMins[0]}分钟` : duration}
           </span>
           <span className="oc-meta-item">
-            <img src={assetUrl('/qp-icons/official/cap_coin.png')} alt="" />
+            <img src={icon('/qp-icons/official/cap_coin.png')} alt="" />
             ≥{coinThreshold}
           </span>
           <span className="oc-meta-item">

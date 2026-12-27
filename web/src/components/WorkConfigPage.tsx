@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import type { Data } from '../api'
-import { assetUrl } from '../lib/connection'
+import { icon } from '../lib/icons'
 import { resolveOpts } from '../lib/settings-schema'
 import { Switch } from './form'
 import {
@@ -321,7 +321,7 @@ export function WorkConfigPage({
       detailMeta={
         <>
           <span className="oc-meta-item">
-            <img src={assetUrl('/qp-icons/official/cap_coin.png')} alt="" />
+            <img src={icon('/qp-icons/official/cap_coin.png')} alt="" />
             配额{workQuota}h
           </span>
           <span className="oc-meta-item">
@@ -353,7 +353,7 @@ export function WorkConfigPage({
         {
           title: '结算看广告领金币',
           tone: 'gold',
-          iconSrc: assetUrl('/qp-icons/official/cap_coin.png'),
+          iconSrc: icon('/qp-icons/official/cap_coin.png'),
           value: claimAd ? '广告' : '关',
           active: claimAd,
           onClick: () => void onSave({ claim_ad_bonus: !claimAd }),

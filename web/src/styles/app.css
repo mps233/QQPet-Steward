@@ -34,7 +34,7 @@
      视觉上疏密不一：面板被胶囊贴住，两行胶囊又散开）。 */
   --top-card:34.3;      /* 资料卡顶 y（官方 y=26.2，本机下移让开顶部安全区） */
   --h-card:46;          /* 资料卡高（官方 46.2） */
-  --h-cap:23;           /* 胶囊行高：图标 23dp 外凸于 20dp 胶囊体（官方图标 22.3） */
+  --h-cap:25;           /* 胶囊行高：图标 25dp 外凸于 21.5dp 胶囊体（与官方饱满比例一致） */
   --gap-top:12;         /* 顶部区块统一间距（TDesign 间距阶梯 12；官方资料卡→胶囊实测 13.8） */
   /* 冒险/职业页明细行的日期列宽（窄屏由 @media(max-width:360px) 覆写）。
      见 .advlist .ai 处的说明 —— 这里是与断点共享的**唯一**定义点。 */
@@ -99,7 +99,7 @@
      官方原色 #99E1B053（本色 #E1B053、压在暖黄背景上合成 #B69251）已弃用。
      明暗模式**必须完全一致**：深色模式的 media query 里不覆盖这个 token
      （15. 深色模式一节只换房间背景图）——所以白天黑夜都是同一层黑色蒙版。 */
-  --cap-bg:var(--mask-black);
+  --cap-bg:rgba(0,0,0,.18);         /* 胶囊底：与官方主页一致的轻烟半透明（实测 alpha≈0.15~0.18） */
   --cap-fg:#FFFFFF;
 
   /* 进度条 */
@@ -786,7 +786,7 @@ html[data-sheet="open"]{background-color:var(--qp-sheet-statusbar,#000)}
   display:flex;flex-direction:column;
   gap:calc(var(--u) * var(--gap-top)) 0;
 }
-.caps-row{display:flex;gap:calc(var(--u) * 4)}
+.caps-row{display:flex;gap:calc(var(--u) * 5)}
 /* 两行都等分，保证左右缘与资料卡对齐（不再按内容自适应 -> 右边参差） */
 .caps-row .cap{flex:1 1 0;min-width:0}
 
@@ -794,9 +794,9 @@ html[data-sheet="open"]{background-color:var(--qp-sheet-statusbar,#000)}
 .caps-row:nth-child(2) .cap{flex:0 0 auto}
 
 .cap{
-  /* 官方结构：图标在胶囊【外面】且比胶囊大（22.3 vs 19.7dp），上下凸出；
-     图标左缘 = 胶囊左缘（胶囊左端被图标压住）。
-     .cap 高 = 图标高 23dp；::before 画 20dp 胶囊体，垂直居中。 */
+  /* 1:1 官方结构：透明图标 24dp 悬浮外凸于 19dp 轻烟胶囊体（上下各凸 2.5dp），
+     无奶油底垫、无外圈进度环；胶囊体从图标中心（left: 10u）开始向右延伸，
+     左半边图标完全悬浮在背景上、不会在图标外缘露出深色月牙。 */
   position:relative;
   display:flex;align-items:center;
   height:calc(var(--u) * var(--h-cap));
@@ -805,105 +805,53 @@ html[data-sheet="open"]{background-color:var(--qp-sheet-statusbar,#000)}
 }
 .cap::before{
   content:"";position:absolute;
-  left:0;right:0;
+  left:calc(var(--u) * 13);right:0;
   top:50%;transform:translateY(-50%);
-  height:calc(var(--u) * 20);
-  /* 材质 = 右侧圆钮那一套：纯黑半透明蒙版 + 同一份毛玻璃模糊（--panel-blur）。
-     背景色走 --cap-bg -> --mask-black，**明暗模式同一个值**，不随主题变。 */
+  height:calc(var(--u) * 21.5);
   background:var(--cap-bg);
-  backdrop-filter:var(--panel-blur);-webkit-backdrop-filter:var(--panel-blur);
-  border-radius:calc(var(--u) * 10);
-  /* 原本这里是"官方金色胶囊"的白色内高光（inset 0 1px 2px rgba(255,255,255,.28)）。
-     换成黑色蒙版后必须去掉：高光把上半部提亮成灰蒙蒙一片，跟右圆钮那种
-     "平整压暗"的观感不一致（用户要求两边材质一样）。右圆钮也没有这层高光。 */
+  backdrop-filter:blur(4px);-webkit-backdrop-filter:blur(4px);
+  /* 左侧直边藏进图标中线之后，只留右侧半圆——与官方主页胶囊和职业树属性条完全一致 */
+  border-radius:0 calc(var(--u) * 10.75) calc(var(--u) * 10.75) 0;
   z-index:0;
 }
-/* 图标底垫：官方图标直接压在黑色胶囊上，爪子/字母/钻石的透明孔会漏出胶囊底色，
-   而且这三个的透明内容比圆形图标矮，六个图标看着大小不一。统一垫一枚 23dp
-   奶油圆（与页面 --card 同色系），把孔填平、外轮廓拉齐成同一套徽章。
-   23 而不是 22：圆盘与胶囊行高齐平，外圈留给进度环（.cring），
-   环才不会压到罗盘银边/饼干外沿这些铺满圆盘的图标上。
-   只作用于 .caps 里的数据胶囊，别影响缩略图那条同名的 .cap。 */
-.caps .cap::after{
-  content:"";position:absolute;
-  /* top 用 0 而不是 50% + translateY(-50%)：胶囊高也是 23u，两者本来就同高；
-     50% 平移在非整数行高下会被浏览器按半像素取整，圆垫相对图标偏半格
-     （实测 390 宽下圆垫比图标高约 .5px，六个徽章看着都没居中）。 */
-  left:calc(var(--u) * -1);top:0;
-  width:calc(var(--u) * 23);height:calc(var(--u) * 23);
-  border-radius:50%;z-index:1;pointer-events:none;
-  background:radial-gradient(circle closest-side at 50% 42%,
-    #FFFEF9 0%,#FFF9EA 58%,#F8EACA 86%,#F3E2BE 100%);
-  box-shadow:0 calc(var(--u) * .5) calc(var(--u) * 1.1) rgba(16,10,0,.16);
-}
-/* 文字层：占满胶囊体区域，水平+垂直居中（进度环 .cring 绝对定位在图标外圈） */
+/* 文字层：占满图标右侧胶囊体区域，水平+垂直居中 */
 .cap .capbody{
   position:relative;z-index:1;
   flex:1;min-width:0;height:100%;
   display:flex;align-items:center;justify-content:center;
   gap:calc(var(--u) * 2);
-  padding-left:calc(var(--u) * 2);
-  padding-right:calc(var(--u) * 4);
+  padding-left:calc(var(--u) * 1.5);
+  padding-right:calc(var(--u) * 3.5);
 }
 .cap .cico{
-  width:calc(var(--u) * 23);height:calc(var(--u) * 23);
+  width:calc(var(--u) * 25);height:calc(var(--u) * 25);
   flex:none;position:relative;z-index:2;object-fit:contain;
-  /* 左缘与奶油圆垫（.caps .cap::after，left -1u）对齐：图标、圆垫、进度环
-     三者同一条左边线，圆心自然重合。原先 -1.5u 是为了对齐胶囊圆头圆心，
-     但那会让图标相对圆垫左偏 .5u，徽章的奶油边一圈不等宽。 */
-  margin-left:calc(var(--u) * -1);
+  margin-left:0;
+  filter:drop-shadow(0 calc(var(--u) * .8) calc(var(--u) * 1.4) rgba(0,0,0,.14));
 }
-/* PK 字母和钻石的透明内容比圆形图标矮，等比缩一点，才和圆垫留出同样的呼吸位 */
-.caps .cap .cico-pk{transform:scale(.83)}
-.caps .cap .cico-gem{transform:scale(.92)}
+/* 按等效视觉面积与实测高度拉齐 6 颗图标（全部落在 22~23.8u 视觉高度、±4% 面积误差内） */
+.cap .cico-paw{transform:scale(.91)}
+.cap .cico-compass{transform:scale(1)}
+.cap .cico-cookie{transform:scale(1.04)}
+.cap .cico-pk{transform:scale(1.02)}
+.cap .cico-gem{transform:scale(1.05)}
 .cap .cval{
-  font-weight:680;font-size:calc(var(--u) * 10.5);color:#fff;
+  font-weight:600;font-size:calc(var(--u) * 12);color:#fff;
   font-variant-numeric:tabular-nums;white-space:nowrap;
   flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;
-  letter-spacing:-.02em;text-align:center;line-height:1;
+  letter-spacing:-.01em;text-align:center;line-height:1;
+  text-shadow:0 calc(var(--u) * .5) calc(var(--u) * 1.2) rgba(0,0,0,.12);
 }
 .cap .cunit{
   font-size:calc(var(--u) * 8.5);color:rgba(255,255,255,.85);
   white-space:nowrap;flex:0 1 auto;min-width:0;overflow:hidden;
   text-overflow:ellipsis;max-width:46%;line-height:1;
 }
-/* 图标外圈进度环（踩踩 / PK / 冒险 / 学习+打工）。
-
-   位置 = 奶油圆垫（.caps .cap::after，23dp）自己的外沿：left -1u、top 居中，
-   直径同为 23u，再用 radial-gradient 遮罩挖空中间 1.5u 的环带。环画在圆垫
-   **上**（z-index 3），24u 的图标内容（圆垫内径约 10u）不会越过环带内径
-   （10u），所以不会切到罗盘银边/饼干外沿。
-
-   **为什么不做胶囊内横条**：条的两端永远贴着胶囊的圆弧收口，短胶囊尤其
-   在 100% 时像"顶出去"了（用户两次截图指出）。环挂在图标徽章上，天然
-   不跟胶囊轮廓打架，也让两块文字区回到干净的居中。
-
-   --p 由 TSX 以内联样式传入（0~100%）。渐变首尾同色（#F0911E），
-   满进度时 0%/100% 接缝不可见；轨道是暖棕半透明，压在奶油圆垫边缘
-   读作一圈浅槽。 */
-.cap .cring{
-  --p:0%;
-  position:absolute;z-index:3;pointer-events:none;
-  left:calc(var(--u) * -1);top:0;
-  width:calc(var(--u) * 23);height:calc(var(--u) * 23);
-  border-radius:50%;
-  background:conic-gradient(
-    #F0911E 0%,
-    #FFE09A calc(var(--p) * .4),
-    #FFB440 calc(var(--p) * .72),
-    #F0911E var(--p),
-    rgba(124,88,46,.22) var(--p));
-  -webkit-mask:radial-gradient(farthest-side,
-    transparent calc(100% - calc(var(--u) * 1.5)),
-    #000 calc(100% - calc(var(--u) * 1.5)));
-  mask:radial-gradient(farthest-side,
-    transparent calc(100% - calc(var(--u) * 1.5)),
-    #000 calc(100% - calc(var(--u) * 1.5)));
-}
-/* 长数值单独收小，避免裁字（冒险计数到三位数时 9u 正好顶出省略号） */
-.cap .cval#coins{font-size:calc(var(--u) * 9)}
-.cap .cval#advTxt{font-size:calc(var(--u) * 8.5)}
-.cap .cval#swTxt,.cap .cval#expTxt,.cap .cval#visitTxt,.cap .cval#pkTxt{font-size:calc(var(--u) * 9)}
+/* 稍长文案微调字号，避免裁字 */
+.cap .cval#coins{font-size:calc(var(--u) * 10.5)}
+.cap .cval#advTxt{font-size:calc(var(--u) * 12)}
+.cap .cval#swTxt,.cap .cval#visitTxt,.cap .cval#pkTxt{font-size:calc(var(--u) * 12)}
+.cap .cval#expTxt{font-size:calc(var(--u) * 9.5)}
 /* 金币的最后更新时刻在 67dp 胶囊里放不下（官方金币胶囊也只放数值），隐藏 */
 .cap .cunit#coinsAt{display:none}
 

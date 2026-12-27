@@ -109,7 +109,7 @@ export function Overview({
       {/* 右列圆钮（官方 3 个：装扮/会员/盲盒 x=298 y=36.3/94.3/154.3，官方手机版） */}
       <nav className="flt col-r" id="tabbar2">
         <button className="rbtn r" data-tab="adv" title="冒险" onClick={() => onNav('adv')}>
-          <img src={assetUrl('/qp-icons/official/cap_compass.png')} alt="" />
+          <img src={icon('/qp-icons/official/cap_compass.png')} alt="" />
         </button>
         <button className="rbtn r" data-tab="plan" title="职业树" onClick={() => onNav('plan')}>
           {/* QQ 宠物 2.5D 轻立体风格职业树图标（ctrl/career-tree.png），与指南针/主题三态统一画风。 */}

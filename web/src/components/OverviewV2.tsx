@@ -146,7 +146,7 @@ export function OverviewV2({
       <div className="v2-rail right">
         <nav className="v2-rail-right-btns" aria-label="快捷操作">
           <button className="rbtn r" title="冒险" onClick={() => onNav('adv')}>
-            <img src={assetUrl('/qp-icons/official/cap_compass.png')} alt="" />
+            <img src={icon('/qp-icons/official/cap_compass.png')} alt="" />
           </button>
           <button className="rbtn r" title="职业树" onClick={() => onNav('plan')}>
             {/* QQ 宠物 2.5D 轻立体风格职业树图标（ctrl/career-tree.png），与指南针/主题三态统一画风。 */}
