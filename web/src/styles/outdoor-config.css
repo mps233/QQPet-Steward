@@ -13,10 +13,12 @@ html[data-page="work"]:not([data-page="main"]) {
   background-color: #baada4;
 }
 
-/* 顶部全出血：让实景头图直接铺到刘海 / 灵动岛背后，消除 60px 纯色断层 */
+/* 顶部全出血：让实景头图直接铺到刘海 / 灵动岛 / macOS 交通灯背后，消除顶部纯色断层 */
 html[data-page="school"] body,
-html[data-page="work"] body {
-  padding-top: 0;
+html[data-page="work"] body,
+:root[data-qpet-desktop="macos"][data-page="school"] body,
+:root[data-qpet-desktop="macos"][data-page="work"] body {
+  padding-top: 0 !important;
 }
 
 html[data-page="school"] .page-slot.page-enter,
@@ -83,10 +85,10 @@ main section[data-page="work"]:not([data-page="main"]) {
   pointer-events: none;
 }
 
-/* 顶部按钮自动避让灵动岛 / 状态栏，桌面无 safe-area 时保持轻盈 14px */
+/* 顶部按钮自动避让灵动岛 / 状态栏 / macOS 交通灯，普通浏览器无 inset 时保持轻盈 14px */
 .oc-topbar {
   position: absolute;
-  top: max(14px, calc(env(safe-area-inset-top, 0px) + 2px));
+  top: max(14px, calc(max(env(safe-area-inset-top, 0px), var(--desktop-top-inset, 0px)) + 4px));
   left: 13px;
   right: 13px;
   display: flex;

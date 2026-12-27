@@ -873,6 +873,7 @@ function DashboardApp({ onLoginRequired }: { onLoginRequired: () => void }) {
         <section className="card" data-page="set">
           <SettingsPage
             editable={d.editable ?? {}}
+            friends={d.friends ?? []}
             version={d.app?.version ?? ''}
             access={d.access}
             onSave={saveOne}

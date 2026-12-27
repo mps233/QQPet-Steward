@@ -84,7 +84,7 @@
    * 在 `apple-mobile-web-app-status-bar-style="black-translucent"` 下 y=0 位于屏幕物理顶边，
    * 必须把 `env(safe-area-inset-top, 0px)` 补回 `.ct-head`，桌面/浏览器下 env 为 0 不受影响，
    * 真机 PWA 下返回钮与标题正好落在时间/灵动岛下方，且 useCareerMetrics 会自动扣除 headH 适配 5 行。 */
-  padding: calc(env(safe-area-inset-top, 0px) + var(--ct-col) * 0.06) 0 0;
+  padding: calc(max(env(safe-area-inset-top, 0px), var(--desktop-top-inset, 0px)) + var(--ct-col) * 0.06) 0 0;
   text-align: center;
 }
 .ct-head-row {
@@ -799,6 +799,7 @@
    首屏可能还没设上；`:has()` 直接看 DOM 里有没有职业树，时序无关。
    （Safari 15.4+ / Chrome 105+ 都支持 :has） */
 html[data-page="plan"] body,
+:root[data-qpet-desktop="macos"][data-page="plan"] body,
 body:has(.ct-page) {
   padding-top: 0 !important;
 }

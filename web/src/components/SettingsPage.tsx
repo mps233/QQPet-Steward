@@ -138,9 +138,10 @@ function SecretControl({
 }
 
 /** 单个字段的控件（按 kind 分派）。**改动即保存**，与旧版一致。 */
-function Field({ f, editable, onSave, on, onToggle, pending }: {
+function Field({ f, editable, friends, onSave, on, onToggle, pending }: {
   f: FieldDef
   editable: Record<string, unknown>
+  friends: string[]
   onSave: (u: Record<string, unknown>) => Promise<void>
   /** 开关的**乐观值**（保存是异步的，拿服务端值会让开关"点一下弹回去"） */
   on: (k: string) => boolean
@@ -149,6 +150,8 @@ function Field({ f, editable, onSave, on, onToggle, pending }: {
   pending: string[]
 }) {
   const [local, setLocal] = useState<string>(() => strOf(editable, f.key))
+  const [pickerOpen, setPickerOpen] = useState(false)
+  const [pickerQuery, setPickerQuery] = useState('')
   const serverVal = strOf(editable, f.key)
   /** 依赖的开关没开 → 本项置灰不可改（如"等他空闲时"依赖"等TA空闲"）。
    *  **判断也走乐观值**：刚把开关点开的那一瞬间下面几项就该解禁，不用等下一轮轮询。 */
@@ -253,11 +256,65 @@ function Field({ f, editable, onSave, on, onToggle, pending }: {
     )
   }
 
-  // text
+  // text（支持可选快捷选择 presets，如「我的电脑」+ 好友缓存搜索选择）
+  const presetItems: string[] = []
+  if (f.presets?.length) {
+    const seen = new Set<string>()
+    for (const raw of f.presets) {
+      const items = raw === '@friends' ? friends : [raw]
+      for (const item of items) {
+        const s = item.trim()
+        if (s && !seen.has(s)) {
+          seen.add(s)
+          presetItems.push(s)
+        }
+      }
+    }
+  }
+  const hasPresets = presetItems.length > 0
+  const quickLimit = 8
+  const trimmedLocal = local.trim()
+  const quickChips: string[] = []
+  if (hasPresets) {
+    const base = presetItems.slice(0, quickLimit)
+    const first = base[0]
+    if (first !== undefined && trimmedLocal && presetItems.includes(trimmedLocal) && !base.includes(trimmedLocal)) {
+      quickChips.push(first, trimmedLocal, ...base.slice(1, quickLimit - 1))
+    } else {
+      quickChips.push(...base)
+    }
+  }
+  const hasMorePresets = presetItems.length > quickChips.length
+  const qLow = pickerQuery.trim().toLowerCase()
+  const filteredPresets = pickerOpen
+    ? (qLow
+      ? presetItems.filter((item) => item.toLowerCase().includes(qLow))
+      : presetItems)
+    : []
+  const shownPickerItems = filteredPresets.slice(0, 60)
+
+  const pickPreset = (val: string) => {
+    setLocal(val)
+    setPickerOpen(false)
+    setPickerQuery('')
+    if (val !== serverVal) void onSave({ [f.key]: val })
+  }
+
   return (
     <div className="set-field">
       <div className="set-field-head">
         <label className="set-label" htmlFor={id}>{f.label}</label>
+        {hasPresets && trimmedLocal ? (
+          <button
+            className="set-clear"
+            type="button"
+            disabled={locked}
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={() => pickPreset('')}
+          >
+            清空
+          </button>
+        ) : null}
       </div>
       <input
         id={id}
@@ -268,12 +325,76 @@ function Field({ f, editable, onSave, on, onToggle, pending }: {
         placeholder={f.placeholder}
         onChange={(e) => setLocal(e.target.value)}
         onBlur={() => {
-          if (local !== serverVal) void onSave({ [f.key]: local })
+          const next = local.trim()
+          if (next !== serverVal) void onSave({ [f.key]: next })
         }}
         onKeyDown={(e) => {
           if (e.key === 'Enter') (e.target as HTMLInputElement).blur()
         }}
       />
+      {hasPresets ? (
+        <div className={'set-presets' + (locked ? ' locked' : '')} role="group" aria-label={`快捷选择${f.label}`}>
+          {quickChips.map((item) => (
+            <button
+              key={item}
+              type="button"
+              className={'set-preset-chip' + (trimmedLocal === item ? ' on' : '')}
+              disabled={locked}
+              onClick={() => pickPreset(item)}
+            >
+              {item}
+            </button>
+          ))}
+          {hasMorePresets ? (
+            <button
+              type="button"
+              className={'set-preset-chip more' + (pickerOpen ? ' on' : '')}
+              disabled={locked}
+              onClick={() => {
+                setPickerOpen((open) => !open)
+                setPickerQuery('')
+              }}
+            >
+              {pickerOpen ? '收起 ▴' : `更多好友 (${presetItems.length}) ▾`}
+            </button>
+          ) : null}
+        </div>
+      ) : null}
+      {hasPresets && pickerOpen && !locked ? (
+        <div className="set-picker">
+          <input
+            className="set-picker-search"
+            type="text"
+            value={pickerQuery}
+            placeholder={`搜索 ${presetItems.length} 位联系人…`}
+            onChange={(e) => setPickerQuery(e.target.value)}
+          />
+          <div className="set-picker-list" role="listbox" aria-label={f.label}>
+            {shownPickerItems.length ? (
+              shownPickerItems.map((item) => (
+                <button
+                  key={item}
+                  type="button"
+                  role="option"
+                  aria-selected={trimmedLocal === item}
+                  className={'set-picker-item' + (trimmedLocal === item ? ' on' : '')}
+                  onClick={() => pickPreset(item)}
+                >
+                  <span>{item}</span>
+                  {trimmedLocal === item ? <span className="set-picker-check">✓</span> : null}
+                </button>
+              ))
+            ) : (
+              <div className="set-picker-empty">没有匹配的好友，可直接在上方输入框手输备注或群聊名</div>
+            )}
+            {filteredPresets.length > shownPickerItems.length ? (
+              <div className="set-picker-empty">
+                仅展示前 {shownPickerItems.length} 项（共 {filteredPresets.length} 项），输入关键词可精确筛选
+              </div>
+            ) : null}
+          </div>
+        </div>
+      ) : null}
       {f.tip ? <p className="set-hint">{f.tip}</p> : null}
     </div>
   )
@@ -597,6 +718,7 @@ function TgbotStatus({ editable }: { editable: Record<string, unknown> }) {
  *  行内直接写说明（手机上没有 hover）。 */
 export function SettingsPage({
   editable,
+  friends = [],
   access,
   version,
   onSave,
@@ -608,6 +730,8 @@ export function SettingsPage({
   onOpenOutdoor,
 }: {
   editable: Record<string, unknown>
+  /** 好友名单缓存（分享对象等字段的快捷选择候选） */
+  friends?: string[]
   /** 访问权限状态（设置 → 仪表盘访问码 用） */
   access?: AccessInfo
   /** 应用版本（只读）。手机端没有 App 壳的更新入口，只能在这里看版本号 */
@@ -780,7 +904,7 @@ export function SettingsPage({
                 </h3>
                 <div className="set-card">
                   {sec.fields.map((f) => (
-                    <Field key={f.key} f={f} editable={editable} onSave={save}
+                    <Field key={f.key} f={f} editable={editable} friends={friends} onSave={save}
                       on={on} onToggle={onToggle} pending={pending} />
                   ))}
                   {sec.extra === 'efficiency' ? <EfficiencyTable editable={editable} /> : null}

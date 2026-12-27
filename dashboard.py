@@ -1619,6 +1619,8 @@ def editable_snapshot() -> dict:
         'gift_bag_enabled': bool((cfg.get('gift_bag') or {}).get('enabled', True)),
         'gift_bag_range': str((cfg.get('gift_bag') or {}).get('time_range') or ''),
         'gift_bag_interval': (cfg.get('gift_bag') or {}).get('interval_seconds', 1800),
+        'gift_bag_share_double': bool((cfg.get('gift_bag') or {}).get('share_double', False)),
+        'gift_bag_share_target': str((cfg.get('gift_bag') or {}).get('share_target') or ''),
         # 每次打工（含雇佣好友打工）结束时在结算页上顺手领「看视频 +N」金币补贴
         'claim_ad_bonus': bool(sched.get('claim_ad_bonus', True)),
         'career_watch': bool(career.get('watch', True)),
@@ -1764,6 +1766,8 @@ def _apply_settings(updates: dict) -> dict:
         'employed_interval': ('employed.interval_seconds', 'int'),
         'gift_bag_range': ('gift_bag.time_range', 'str'),
         'gift_bag_interval': ('gift_bag.interval_seconds', 'int'),
+        'gift_bag_share_double': ('gift_bag.share_double', 'bool'),
+        'gift_bag_share_target': ('gift_bag.share_target', 'str'),
         'claim_ad_bonus': ('schedule.claim_ad_bonus', 'bool'),
         'career_watch': ('career.watch', 'bool'),
         'career_stop_study': ('career.stop_study_on_unlock', 'bool'),

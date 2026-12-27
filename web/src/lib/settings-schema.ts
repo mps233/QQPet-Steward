@@ -21,6 +21,8 @@ export interface FieldDef {
   kind: FieldKind
   /** select 的选项；也支持用 `'@work_locations'` 这种从 editable 里取选项的写法 */
   opts?: string[]
+  /** text 字段的快捷可选列表；支持 `'@friends'` 展开为好友列表缓存（含搜索展开） */
+  presets?: string[]
   /** select 的显示文案（值 → 界面上的中文），不写就直接显示值 */
   optLabels?: Record<string, string>
   /** 依赖另一个 bool 字段：它为 false 时本项**置灰不可选**
@@ -188,6 +190,16 @@ export const GROUPS: Record<string, GroupDef> = {
         title: '福袋',
         fields: [
           { key: 'gift_bag_enabled', label: '启用福袋', kind: 'bool', tip: '自己家和好友家的福袋都会扫；有可领的才进好友家' },
+          { key: 'gift_bag_share_double', label: '分享领双倍', kind: 'bool', tip: '领完福袋弹出「分享金币翻倍」时，自动分享给下方选中的对象拿双倍金币' },
+          {
+            key: 'gift_bag_share_target',
+            label: '分享给谁',
+            kind: 'text',
+            enabledWhen: 'gift_bag_share_double',
+            presets: ['我的电脑', '@friends'],
+            placeholder: '点下方快捷选择，或输入 QQ 好友备注 / 群聊名',
+            tip: '可一键选「我的电脑」或好友，也可手输任意 QQ 好友备注/群聊名；留空不分享，找不到目标会自动取消、绝不乱发',
+          },
           { key: 'gift_bag_range', label: '时间段', kind: 'text', placeholder: '00:00-00:00', tip: 'HH:MM-HH:MM；起止相同 = 全天' },
           { key: 'gift_bag_interval', label: '扫描间隔', kind: 'int', unit: '秒', tip: '福袋 24 小时不领会过期，建议保持默认的半小时' },
         ],

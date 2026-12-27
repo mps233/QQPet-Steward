@@ -29,6 +29,7 @@
 #    偏偏 cv2.matchTemplate 是逐通道比对的 —— 通道错位会让分数虚低。新模板一律用
 #    `_load_rgb_tpl()`（PIL，按 RGB）读，与 screen 对齐；好友家那两个老模板是 cv2
 #    读的（历史原因）不能动，它靠"两态取高分"的相对比较还能用。
+import html
 import os
 import re
 import time
@@ -75,6 +76,17 @@ FRIEND_ICON_PAD = 17
 FRIEND_ICON_MIN_SCORE = 0.80
 
 
+# 分享领双倍：QQ 选人页里不是联系人的界面控件文字（避免误把标题/按钮当成好友点下去）
+_SHARE_CHROME_TEXTS = frozenset({
+    '取消', '搜索', '多选', '发送', '确定', '返回', '关闭', '完成', '清空',
+    '最近聊天', '创建新聊天', '更多联系人', '选择一个聊天', '发送给',
+    '常用联系人', '好友', '群聊', '联系人', '我的好友', '分享', '转发',
+})
+_SHARE_PICKER_WAIT_STEPS = 5
+_SHARE_DIALOG_WAIT_STEPS = 6
+_SHARE_REWARD_WAIT_STEPS = 6
+
+
 def _load_rgb_tpl(path: str):
     """按 **RGB** 读模板 —— 与 `screenshot()` 同通道（原因见文件头的通道说明）。"""
     return np.array(Image.open(path).convert('RGB'))
@@ -119,8 +131,10 @@ class GiftBagScenario(VisitScenario):
         except Exception as e:  # noqa: BLE001 - 缺图标只影响"按需挑好友"，退回逐家遍历
             self._tpl_friend_bag = self._tpl_friend_other = None
             log(f'福袋: 好友列表图标模板缺失（{e}），退回逐家遍历')
+        share_desc = (f'，分享双倍：开（对象：{gb.share_target.strip() or "未设置"}）'
+                      if gb.share_double else '')
         log(f'福袋: {"启用" if gb.enabled else "未启用"}，时间段 {gb.time_range}，'
-            f'扫描间隔 {gb.interval_seconds} 秒')
+            f'扫描间隔 {gb.interval_seconds} 秒{share_desc}')
 
     # ---- 检测 ----
 
@@ -387,7 +401,323 @@ class GiftBagScenario(VisitScenario):
             self.ensure_main_page()
         return checked, claimed
 
-    # ---- 领取 ----
+    # ---- 领取 & 分享领双倍 ----
+
+    @staticmethod
+    def _iter_xml_nodes(xml: str):
+        """解析 hierarchy XML 的节点，产出 (raw_node, text, desc, (x1, y1, x2, y2))。"""
+        for m in re.finditer(r'<node[^>]*>', xml):
+            node = m.group(0)
+            b = re.search(r'bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"', node)
+            if not b:
+                continue
+            x1, y1, x2, y2 = (int(b.group(i)) for i in (1, 2, 3, 4))
+            if x2 <= x1 or y2 <= y1:
+                continue
+            tm = re.search(r'text="([^"]*)"', node)
+            dm = re.search(r'content-desc="([^"]*)"', node)
+            yield (node,
+                   html.unescape(tm.group(1)) if tm else '',
+                   html.unescape(dm.group(1)) if dm else '',
+                   (x1, y1, x2, y2))
+
+    @classmethod
+    def _find_share_button(cls, xml: str) -> tuple[str, tuple[int, int] | None]:
+        """在福袋领取弹窗里找「分享金币翻倍」按钮。
+
+        官方源码（pet_home.apk h7/c.java）约定：
+        - 可分享时：`content-desc="分享金币翻倍"`；
+        - 当天已领过时：`content-desc="分享金币翻倍，已获取过分享金币"`（禁用态）。
+        返回 ('ready', (cx, cy)) / ('claimed', None) / ('none', None)。
+        """
+        fallback: tuple[int, int] | None = None
+        for _node, text, desc, (x1, y1, x2, y2) in cls._iter_xml_nodes(xml):
+            for label in (desc, text):
+                if not label:
+                    continue
+                if '已获取过分享金币' in label or ('分享' in label and '已领' in label):
+                    return 'claimed', None
+                if label == '分享金币翻倍':
+                    return 'ready', ((x1 + x2) // 2, (y1 + y2) // 2)
+                if ('分享' in label and '翻倍' in label
+                        and '已获取' not in label and '已领' not in label
+                        and len(label) <= 20):
+                    fallback = fallback or ((x1 + x2) // 2, (y1 + y2) // 2)
+        if fallback is not None:
+            return 'ready', fallback
+        return 'none', None
+
+    @classmethod
+    def _find_recipient(cls, xml: str, target: str) -> tuple[int, int] | None:
+        """在 QQ 分享/转发选人页找目标联系人（好友备注/昵称/群聊名/我的电脑）。
+
+        只点明确命中的行：
+        1. 跳过输入框（EditText）与页面顶部/底部控制文案；
+        2. 优先精确匹配，其次较短的包含匹配（兼容「我的电脑 (Mac)」等后缀）；
+        3. 找不到返回 None，调用方取消分享，绝不乱点别人。
+        """
+        want = target.strip()
+        if not want:
+            return None
+        want_low = want.lower()
+        exact: tuple[int, int] | None = None
+        fuzzy: tuple[int, tuple[int, int]] | None = None
+        for node, text, desc, (x1, y1, x2, y2) in cls._iter_xml_nodes(xml):
+            if 'EditText' in node:
+                continue
+            cx, cy = (x1 + x2) // 2, (y1 + y2) // 2
+            for raw in (text, desc):
+                s = raw.strip()
+                if not s or s in _SHARE_CHROME_TEXTS:
+                    continue
+                s_low = s.lower()
+                if s_low == want_low:
+                    exact = (cx, cy)
+                    break
+                if want_low in s_low and len(s) <= len(want) + 24:
+                    # 排除「发送给 XXX」确认弹窗标题，别把确认框标题当成选人行点
+                    if s.startswith('发送给') or s.startswith('分享给'):
+                        continue
+                    score = len(s) - len(want)
+                    if fuzzy is None or score < fuzzy[0]:
+                        fuzzy = (score, (cx, cy))
+            if exact is not None:
+                return exact
+        return fuzzy[1] if fuzzy is not None else None
+
+    @classmethod
+    def _find_search_box(cls, xml: str) -> tuple[int, int] | None:
+        """找 QQ 选人页顶部的搜索框（EditText 或「搜索」标签）。"""
+        fallback: tuple[int, int] | None = None
+        for node, text, desc, (x1, y1, x2, y2) in cls._iter_xml_nodes(xml):
+            cx, cy = (x1 + x2) // 2, (y1 + y2) // 2
+            if 'EditText' in node and cy < 900:
+                return (cx, cy)
+            for raw in (text, desc):
+                s = raw.strip()
+                if s == '搜索' and cy < 900:
+                    return (cx, cy)
+                if '搜索' in s and len(s) <= 12 and cy < 900:
+                    fallback = fallback or (cx, cy)
+        return fallback
+
+    @classmethod
+    def _find_confirm_send(cls, xml: str) -> tuple[int, int] | None:
+        """找 QQ 转发确认弹窗里的「发送」按钮。"""
+        has_dialog_cue = False
+        fallback_ok: tuple[int, int] | None = None
+        for node, text, desc, (x1, y1, x2, y2) in cls._iter_xml_nodes(xml):
+            if 'EditText' in node:
+                continue
+            cx, cy = (x1 + x2) // 2, (y1 + y2) // 2
+            for raw in (text, desc):
+                s = raw.strip()
+                if not s:
+                    continue
+                if s == '发送' or re.fullmatch(r'发送\(\d+\)', s):
+                    return (cx, cy)
+                if '发送给' in s or s == '取消':
+                    has_dialog_cue = True
+                if s == '确定':
+                    fallback_ok = (cx, cy)
+        return fallback_ok if has_dialog_cue else None
+
+    @classmethod
+    def _find_return_to_pet(cls, xml: str) -> tuple[int, int] | None:
+        """部分 QQ 版本发送 Ark 后会弹「已发送」对话框，带「返回…」按钮。"""
+        has_sent_cue = False
+        ret_pt: tuple[int, int] | None = None
+        for _node, text, desc, (x1, y1, x2, y2) in cls._iter_xml_nodes(xml):
+            cx, cy = (x1 + x2) // 2, (y1 + y2) // 2
+            for raw in (text, desc):
+                s = raw.strip()
+                if not s:
+                    continue
+                if '已发送' in s or '留在QQ' in s or '留在 QQ' in s:
+                    has_sent_cue = True
+                if s.startswith('返回') and len(s) <= 12 and s != '返回':
+                    ret_pt = ret_pt or (cx, cy)
+        return ret_pt if has_sent_cue else None
+
+    @classmethod
+    def _find_share_reward_dismiss(cls, xml: str) -> tuple[int, int] | None:
+        """官方分享双倍成功遮罩（pet_home.apk h7/k1.java）：content-desc="点击空白处退出"。"""
+        for _node, text, desc, (x1, y1, x2, y2) in cls._iter_xml_nodes(xml):
+            if desc == '点击空白处退出' or text == '点击空白处退出':
+                return ((x1 + x2) // 2, (y1 + y2) // 2)
+        return None
+
+    @classmethod
+    def _is_back_on_pet_ui(cls, xml: str) -> bool:
+        """判断是否已回到 QQ 宠物页面（福袋弹窗或主页）。"""
+        for _node, _text, desc, _bounds in cls._iter_xml_nodes(xml):
+            if not desc:
+                continue
+            if (desc in ('钱袋', '关闭', '分享金币翻倍')
+                    or '已获取过分享金币' in desc
+                    or '福袋' in desc):
+                return True
+        return False
+
+    def _input_share_query(self, target: str) -> bool:
+        """往 QQ 选人页搜索框输入目标名称（优先 u2 send_keys，支持中文）。"""
+        d = getattr(self.dev, 'd', None)
+        if d is None:
+            return False
+        send_keys = getattr(d, 'send_keys', None)
+        if callable(send_keys):
+            try:
+                send_keys(target, clear=True)
+                return True
+            except TypeError:
+                try:
+                    send_keys(target)
+                    return True
+                except Exception as e:
+                    log(f'福袋: 分享搜索输入失败（{e}）')
+            except Exception as e:
+                log(f'福袋: 分享搜索输入失败（{e}）')
+        set_text = getattr(d, 'set_fastinput_ime', None)
+        if callable(set_text):
+            try:
+                set_text(True)
+                d.send_keys(target)
+                return True
+            except Exception as e:
+                log(f'福袋: 启用 FastInputIME 输入失败（{e}）')
+        return False
+
+    def _exit_share_picker(self) -> None:
+        """安全退出 QQ 分享选人/搜索页，回到 QQ 宠物界面。"""
+        for _ in range(3):
+            xml = self.dev.d.dump_hierarchy()
+            if self._is_back_on_pet_ui(xml):
+                return
+            cancel_pt = None
+            for _node, text, desc, (x1, y1, x2, y2) in self._iter_xml_nodes(xml):
+                if (text == '取消' or desc == '取消') and x2 - x1 < 300 and y2 - y1 < 300:
+                    cancel_pt = ((x1 + x2) // 2, (y1 + y2) // 2)
+                    break
+            if cancel_pt is not None:
+                self.click(*cancel_pt)
+            else:
+                self.go_back()
+            time.sleep(0.8)
+
+    def _try_share_double(self, popup_xml: str) -> bool:
+        """领完福袋后尝试点「分享金币翻倍」并分享给配置好的指定对象。
+
+        安全约定：
+        - 必须同时打开 `gift_bag.share_double` 且配置了非空 `gift_bag.share_target`；
+        - 已领过（`分享金币翻倍，已获取过分享金币`）直接跳过；
+        - 在 QQ 选人页先直接找目标，找不到再走顶部搜索框；仍找不到立刻取消退出，绝不乱发给其他人。
+        """
+        status, btn = self._find_share_button(popup_xml)
+        if status == 'claimed':
+            log('福袋: 分享翻倍已领过，跳过分享')
+            return False
+        if status != 'ready' or btn is None:
+            return False
+
+        target = (self.cfg.gift_bag.share_target or '').strip()
+        if not target:
+            log('福袋: 已开「分享领双倍」但未配置分享对象（gift_bag.share_target），跳过分享')
+            return False
+
+        log(f'福袋: 点击「分享金币翻倍」({btn[0]}, {btn[1]})，准备分享给「{target}」')
+        self.click(btn[0], btn[1])
+
+        # 等 QQ 选人页拉起（离开当前福袋弹窗）
+        xml = popup_xml
+        opened = False
+        for _ in range(_SHARE_PICKER_WAIT_STEPS):
+            time.sleep(1.0)
+            xml = self.dev.d.dump_hierarchy()
+            st, _ = self._find_share_button(xml)
+            if st != 'ready':
+                opened = True
+                break
+        if not opened:
+            log('福袋: 点击「分享金币翻倍」后未弹出 QQ 选人页，跳过分享')
+            return False
+
+        # 1) 先在最近聊天列表直接找目标；找不到再点顶部「搜索」框查
+        pt = self._find_recipient(xml, target)
+        if pt is None:
+            search_pt = self._find_search_box(xml)
+            if search_pt is not None:
+                log(f'福袋: 最近列表未见「{target}」，通过搜索框查找')
+                self.click(search_pt[0], search_pt[1])
+                time.sleep(0.8)
+                if self._input_share_query(target):
+                    for _ in range(2):
+                        time.sleep(1.2)
+                        xml = self.dev.d.dump_hierarchy()
+                        pt = self._find_recipient(xml, target)
+                        if pt is not None:
+                            break
+        if pt is None:
+            log(f'福袋: 分享列表中未找到「{target}」，取消分享（绝不乱发）')
+            self._exit_share_picker()
+            return False
+
+        log(f'福袋: 选择分享对象「{target}」({pt[0]}, {pt[1]})')
+        self.click(pt[0], pt[1])
+
+        # 2) 等 QQ 确认弹窗「发送」（同时兼容无需确认直接跳回奖励页的情况）
+        sent = False
+        reward_dismissed = False
+        for _ in range(_SHARE_DIALOG_WAIT_STEPS):
+            time.sleep(1.0)
+            xml = self.dev.d.dump_hierarchy()
+            send_pt = self._find_confirm_send(xml)
+            if send_pt is not None:
+                log(f'福袋: 确认发送分享 ({send_pt[0]}, {send_pt[1]})')
+                self.click(send_pt[0], send_pt[1])
+                sent = True
+                break
+            dismiss_pt = self._find_share_reward_dismiss(xml)
+            if dismiss_pt is not None:
+                log(f'福袋: 分享双倍奖励弹窗已出现，点击关闭 ({dismiss_pt[0]}, {dismiss_pt[1]})')
+                self.click(dismiss_pt[0], dismiss_pt[1])
+                time.sleep(0.8)
+                sent = True
+                reward_dismissed = True
+                break
+            st, _ = self._find_share_button(xml)
+            if st == 'claimed':
+                sent = True
+                reward_dismissed = True
+                break
+
+        if not sent:
+            log(f'福袋: 选择「{target}」后未见发送确认弹窗，退出分享流程')
+            self._exit_share_picker()
+            return False
+
+        # 3) 发送后等返回宠物页并关掉「点击空白处退出」双倍奖励遮罩
+        if not reward_dismissed:
+            for _ in range(_SHARE_REWARD_WAIT_STEPS):
+                time.sleep(1.0)
+                xml = self.dev.d.dump_hierarchy()
+                ret_pt = self._find_return_to_pet(xml)
+                if ret_pt is not None:
+                    log(f'福袋: 点击「返回」回到 QQ 宠物 ({ret_pt[0]}, {ret_pt[1]})')
+                    self.click(ret_pt[0], ret_pt[1])
+                    continue
+                dismiss_pt = self._find_share_reward_dismiss(xml)
+                if dismiss_pt is not None:
+                    log(f'福袋: 关闭分享双倍奖励弹窗 ({dismiss_pt[0]}, {dismiss_pt[1]})')
+                    self.click(dismiss_pt[0], dismiss_pt[1])
+                    time.sleep(0.8)
+                    reward_dismissed = True
+                    break
+                st, _ = self._find_share_button(xml)
+                if st == 'claimed':
+                    break
+
+        log(f'福袋: 已分享给「{target}」领取双倍金币')
+        return True
 
     def _dismiss_popup(self, xml: str) -> bool:
         """关闭福袋公告/提示弹窗：只点小号（<300px）的关闭类按钮。
@@ -431,12 +761,25 @@ class GiftBagScenario(VisitScenario):
                 note = note or desc[:80]
             elif re.search(r'福袋', desc) and len(desc) < 120:
                 note = desc
+        shared = False
+        if not friend_prompt and self.cfg.gift_bag.share_double:
+            shared = self._try_share_double(xml)
+            if shared:
+                xml = self.dev.d.dump_hierarchy()
+                note = f'{note}（已分享领双倍）' if note else '已分享领双倍'
         dismissed = self._dismiss_popup(xml)
         if not dismissed and (friend_prompt or note):
-            # 兜底：弹窗没有可点的关闭/取消按钮时按系统返回（弹窗一般会被关掉）
-            log('福袋: 未找到关闭按钮，按返回兜底')
-            self.go_back()
-            time.sleep(CLICK_INTERVAL)
+            # 分享奖励遮罩关闭后，部分版本会顺带把底层福袋弹窗也收掉；
+            # 此时已在主页（有「钱袋」无弹窗），绝不能再按返回把 QQ 宠物退掉。
+            popup_still_open = (
+                not shared
+                or any(k in xml for k in ('福袋', '分享金币翻倍', '已获取过分享金币'))
+            )
+            if popup_still_open:
+                # 兜底：弹窗没有可点的关闭/取消按钮时按系统返回（弹窗一般会被关掉）
+                log('福袋: 未找到关闭按钮，按返回兜底')
+                self.go_back()
+                time.sleep(CLICK_INTERVAL)
         if friend_prompt:
             return f'friend:{note}'
         if note:

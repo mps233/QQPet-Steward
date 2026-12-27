@@ -175,6 +175,101 @@
 .set-clear:active { opacity: .6; }
 .set-clear:disabled { opacity: .45; }
 
+/* 文本字段下方的快捷可选胶囊 + 展开搜索面板（如福袋分享对象选择） */
+.set-presets {
+  display: flex; flex-wrap: wrap; gap: 6px;
+  margin-top: 8px;
+}
+.set-presets.locked { opacity: .55; }
+.set-preset-chip {
+  max-width: 100%;
+  padding: 5px 10px;
+  border: 1px solid #E5E5EA;
+  border-radius: 999px;
+  background: #F6F6F8;
+  color: #3A3A3C;
+  font-family: inherit;
+  font-size: 12px;
+  line-height: 1.3;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+.set-preset-chip.on {
+  border-color: #FF990F;
+  background: #FFF4E2;
+  color: #8A4B00;
+  font-weight: 600;
+}
+.set-preset-chip.more {
+  border-style: dashed;
+  background: #fff;
+  color: #8A4B00;
+}
+.set-preset-chip:active:not(:disabled) { opacity: .7; }
+.set-preset-chip:disabled { cursor: default; }
+
+.set-picker {
+  margin-top: 8px;
+  border: 1px solid #E5E5EA;
+  border-radius: 10px;
+  background: #FAFAFC;
+  overflow: hidden;
+}
+.set-picker-search {
+  display: block;
+  width: 100%;
+  box-sizing: border-box;
+  height: 38px;
+  padding: 0 12px;
+  border: 0;
+  border-bottom: 1px solid #ECECEF;
+  background: #fff;
+  color: #1C1C1E;
+  font-family: inherit;
+  /* iOS 聚焦字号 >=16px 防缩放（见 web/FRONTEND_PITFALLS.md） */
+  font-size: 16px;
+}
+.set-picker-search::placeholder { color: #A6A6AB; font-size: 13px; }
+.set-picker-search:focus { outline: none; background: #FFFDF9; }
+.set-picker-list {
+  max-height: 210px;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+}
+.set-picker-item {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  width: 100%;
+  box-sizing: border-box;
+  padding: 9px 12px;
+  border: 0;
+  border-top: 1px solid #F0F0F2;
+  background: transparent;
+  color: #1C1C1E;
+  font-family: inherit;
+  font-size: 13.5px;
+  text-align: left;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+.set-picker-item:first-child { border-top: 0; }
+.set-picker-item span:first-child {
+  min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.set-picker-item.on {
+  background: #FFF6E8;
+  color: #8A4B00;
+  font-weight: 600;
+}
+.set-picker-item:active { background: #F0F0F4; }
+.set-picker-check { flex: none; color: #FF990F; font-weight: 700; }
+.set-picker-empty {
+  padding: 10px 12px;
+  font-size: 12px; line-height: 1.5; color: #8A8A8E; text-align: center;
+}
+
 /* 只读说明表（收益档）：一行一件事，比整段灰字好扫 */
 .set-explain { padding: 4px 16px 14px; border-top: 1px solid #F0F0F2; }
 .set-mintbl {

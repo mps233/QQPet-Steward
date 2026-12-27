@@ -71,6 +71,8 @@ DEFAULTS = {
     # 时间段 HH:MM-HH:MM；起止相同（00:00-00:00）= 跨零点 = 全天
     'friend_care.time_range': '00:00-00:00',
     'gift_bag.time_range': '00:00-00:00',
+    'gift_bag.share_double': False,
+    'gift_bag.share_target': '',
     # 学习/打工时用道具（衣橱里「使用道具可提升表现」那一栏）：默认关，
     # 道具不可再生，不该默认替用户烧掉；每次会话只用 1 个，-1 = 用完
     'items.enabled': False,
@@ -190,6 +192,7 @@ def validate_field(key: str, value):
         except ValueError:
             return False, DoubleQuotedScalarString(str(default))
     if key in ('friend_care.friend_name', 'hire_friend.friend_name', 'work.hire_name',
+               'gift_bag.share_target',
                'pk.only_names', 'pk.skip_names', 'pk.helper_names', 'career.careers'):
         return True, str(value).strip()
     if key == 'pk.max_level':
@@ -200,6 +203,7 @@ def validate_field(key: str, value):
         except (TypeError, ValueError):
             return False, default
     if key in ('friend_care.enabled', 'hire_friend.enabled', 'employed.enabled',
+               'gift_bag.share_double',
                'schedule.claim_ad_bonus', 'items.enabled', 'items.hourglass_enabled',
                'pk.helper_fallback', 'work.hire_wait'):
         return (True, value) if isinstance(value, bool) else (False, default)

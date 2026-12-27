@@ -300,6 +300,10 @@ class GiftBagConfig:
     time_range: str = "00:00-00:00"
     # 扫描间隔（秒）：距上次扫描完成至少间隔这么久才再次扫描
     interval_seconds: int = 1800
+    # 领完福袋后是否点击「分享金币翻倍」分享给指定对象拿双倍奖励（默认关闭，防止误发）
+    share_double: bool = False
+    # 分享对象（QQ 好友昵称/备注、群聊名或「我的电脑」；留空即使开启也不发送）
+    share_target: str = ""
 
 
 @dataclass
