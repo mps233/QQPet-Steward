@@ -33,9 +33,16 @@ jobs:
             requirements.txt
             requirements-dev.txt
             desktop/windows/requirements-build.txt
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.18.0
       - uses: actions/setup-node@v7.1.0
         with:
           node-version: "22"
+          cache: pnpm
+          cache-dependency-path: |
+            web/pnpm-lock.yaml
+            desktop/macos/pnpm-lock.yaml
       - name: Install Python dependencies
         run: |
           $PSNativeCommandUseErrorActionPreference = $true
@@ -46,7 +53,6 @@ jobs:
         working-directory: web
         run: |
           $PSNativeCommandUseErrorActionPreference = $true
-          npm install --global pnpm@10.18.0
           pnpm install --frozen-lockfile
           pnpm run build
           pnpm test
@@ -56,6 +62,10 @@ jobs:
           rustup toolchain install stable --profile minimal
           rustup default stable
           pnpm --dir desktop/macos install --frozen-lockfile
+      - name: Cache Rust build artifacts
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: desktop/macos
       - name: Test Windows packaging and runtime helpers
         run: |
           $PSNativeCommandUseErrorActionPreference = $true
