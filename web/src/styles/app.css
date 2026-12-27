@@ -872,7 +872,7 @@ html[data-sheet="open"]{background-color:var(--qp-sheet-statusbar,#000)}
   left:calc(var(--u) * 74);
   width:calc(var(--u) * 207);
   top:calc(var(--u) * var(--top-scene));
-  max-height:calc(100% - calc(var(--u) * var(--top-scene)) - calc(var(--u) * 135) - calc(var(--u) * 16));
+  max-height:calc(100% - calc(var(--u) * var(--top-scene)) - calc(var(--u) * 148) - calc(var(--u) * 16));
   display:flex;flex-direction:column;
   overflow:hidden;
 }
@@ -948,23 +948,39 @@ html[data-sheet="open"]{background-color:var(--qp-sheet-statusbar,#000)}
 /* 停止/画面图标是 SVG，颜色已内嵌（暖橙系），不再用 color 改色 */
 
 /* ---------- 5d. 底部入口（官方 y=728 居中，50×54） ---------- */
-/* 底部弧形面板（官方底部是一块满宽上凸的浅米色圆台：
-     顶点 y≈669dp 宽 48dp -> y=717dp 撑满全宽 359dp -> 延伸到画布底）。
-     用 border-radius 画上凸弧：顶部两侧大圆角。 */
+/* 底部弧形面板（1:1 实测官方 OnePlus 1080×2412 主页底栏：
+     真实轮廓是一段半径 R = 1.111 × W（1080 宽下 R=1200px，拟合 RMS 误差 0.32px）
+     的平滑圆弧，边缘切角 26.7°、弧顶到边缘矢高 0.119 × W ≈ 46.4px@390w。
+     不能用 border-radius:50%/52u（那会在左右边缘以 90° 陡降成蘑菇帽，误差 20px）。
+     改由 .deck 裁剪 + ::before 画直径 222.2% 的真圆（left:-61.1%，零 transform），
+     任意屏宽都能 1:1 复现官方柔和弧度且绝不溢出。 */
 .deck{
   left:0;
   width:100%;
   bottom:0;
   top:auto;
-  height:calc(var(--u) * 135);   /* 669 -> 804dp */
-  /* 材质 = 任务卡那份（半透明白玻璃 + 背景模糊），底下房间图会透出来；
-     原来是官方那条不透明米色渐变（#EFDCC6→#E4CFB9→#E0C9B2），改后这两块观感统一。
-     弧形轮廓（border-radius 的 50%/52dp）保持不变 —— 那是官方底栏的形。 */
+  /* 官方实测 1080×2412 弧顶距屏底 408.8px → 390 宽下 148u；iOS 安全区另补半段让出 Home 条 */
+  height:calc(var(--u) * 148 + env(safe-area-inset-bottom, 0px) * 0.5);
+  background:none;
+  border-radius:0;
+  box-shadow:none;
+  overflow:hidden;
+  overflow:clip;
+  z-index:1;
+}
+.deck::before{
+  content:"";
+  position:absolute;
+  left:-61.1%;
+  top:0;
+  width:222.2%;
+  aspect-ratio:1 / 1;
+  border-radius:50%;
   background:var(--panel-bg);
   backdrop-filter:var(--panel-blur);-webkit-backdrop-filter:var(--panel-blur);
-  border-radius:50% 50% 0 0 / calc(var(--u) * 52) calc(var(--u) * 52) 0 0;
-  box-shadow:var(--sh-1);
-  z-index:1;
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.55);
+  pointer-events:none;
+  z-index:0;
 }
 .drawer{
   /* 底部信息：坐在 .deck 弧形面板上，水平居中、贴近弧顶（官方图标在弧顶下方）。
@@ -984,12 +1000,13 @@ html[data-sheet="open"]{background-color:var(--qp-sheet-statusbar,#000)}
   （.drawer 本身只装 img/div/span，没有文字直接子节点，但保持全站一致更省心。） */
   left:0;right:0;
   margin-left:auto;margin-right:auto;
-  top:calc(var(--u) * 12);
+  top:calc(var(--u) * 18);
   width:calc(var(--u) * 62);
   display:flex;flex-direction:column;align-items:center;
   gap:calc(var(--u) * 2);
   background:transparent;box-shadow:none;
   text-align:center;
+  z-index:1;
 }
 .dico{
   width:calc(var(--u) * 44);height:calc(var(--u) * 46);
@@ -1823,11 +1840,10 @@ pre#logbox{
    the decorative arc. This deliberately keys on height, not width. */
 @media (min-width:480px) and (max-height:800px) {
   .v2-home .v2-bottom .deck{
-    height:calc(var(--u) * 118);
-    border-radius:50% 50% 0 0 / calc(var(--u) * 38) calc(var(--u) * 38) 0 0;
+    height:calc(var(--u) * 126);
   }
   .v2-bottom .deck .drawer{
-    top:calc(var(--u) * 8);
+    top:calc(var(--u) * 12);
     width:calc(var(--u) * 156);
     max-width:calc(100% - calc(var(--u) * 32));
   }

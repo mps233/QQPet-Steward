@@ -1,5 +1,6 @@
 import { useState, type ReactNode } from 'react'
 import { assetUrl } from '../lib/connection'
+import { icon } from '../lib/icons'
 
 /** 实景头图与裁切后 3D 道具图的版本号（覆盖同名图片后 +1 破除 max-age=3600 缓存） */
 export const OUTDOOR_ASSET_VER = 4
@@ -11,25 +12,25 @@ export const outdoorAsset = (path: string) =>
 
 export function IconBook() {
   return (
-    <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-      <path d="M5 4.5A2.5 2.5 0 0 1 7.5 2H18a1.5 1.5 0 0 1 1.5 1.5V19a1.5 1.5 0 0 1-1.5 1.5H7.5A2.5 2.5 0 0 1 5 18V4.5Zm2.5-.5a.5.5 0 0 0-.5.5v11.2c.3-.13.64-.2 1-.2h9.5V4H7.5Zm.5 13.5a1 1 0 1 0 0 2h9.5v-2H8Zm3.2-9.4a1.1 1.1 0 1 1 0 2.2 1.1 1.1 0 0 1 0-2.2Zm3.1 0a1.1 1.1 0 1 1 0 2.2 1.1 1.1 0 0 1 0-2.2Zm-1.55 2.4c1.5 0 2.55.9 2.55 2.15 0 .7-.52 1.25-1.2 1.25h-2.7c-.68 0-1.2-.55-1.2-1.25 0-1.25 1.05-2.15 2.55-2.15Z" />
-    </svg>
+    <img
+      src={icon('/qp-icons/official/off_book_paw.png')}
+      alt=""
+      width={22}
+      height={22}
+      style={{ width: 22, height: 22, objectFit: 'contain', display: 'block' }}
+    />
   )
 }
 
 export function IconTreeNode() {
   return (
-    <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-      <path d="M12 2.5 19.6 7a2 2 0 0 1 1 1.73v6.54a2 2 0 0 1-1 1.73L12 21.5 4.4 17a2 2 0 0 1-1-1.73V8.73a2 2 0 0 1 1-1.73L12 2.5Zm-3.1 7.4a1.35 1.35 0 1 0 0 2.7c.25 0 .48-.07.68-.19l1.62 2.26a1.35 1.35 0 1 0 1.6 0l1.62-2.26c.2.12.43.19.68.19a1.35 1.35 0 1 0-1.35-1.35c0 .15.03.3.07.43l-1.54 2.15a1.3 1.3 0 0 0-.56 0l-1.54-2.15c.04-.13.07-.28.07-.43a1.35 1.35 0 0 0-1.35-1.35Z" />
-    </svg>
-  )
-}
-
-export function IconWorkBag() {
-  return (
-    <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-      <path d="M9.5 4h5A2.5 2.5 0 0 1 17 6.5V7h2.2A2.3 2.3 0 0 1 21.5 9.3v8.4a2.3 2.3 0 0 1-2.3 2.3H4.8a2.3 2.3 0 0 1-2.3-2.3V9.3A2.3 2.3 0 0 1 4.8 7H7v-.5A2.5 2.5 0 0 1 9.5 4Zm5.5 3v-.5a.5.5 0 0 0-.5-.5h-5a.5.5 0 0 0-.5.5V7h6Zm-4 5.2v1.6h2v-1.6h-2Z" />
-    </svg>
+    <img
+      src={icon('/qp-icons/official/off_r2_career.png')}
+      alt=""
+      width={22}
+      height={22}
+      style={{ width: 22, height: 22, objectFit: 'contain', display: 'block' }}
+    />
   )
 }
 
@@ -280,10 +281,10 @@ export function OutdoorShell({
         </div>
         <button
           type="button"
-          className={'oc-cta-btn' + (ctaOff ? ' off' : '')}
+          className={'oc-cta-btn' + (ctaOff ? ' off' : ' on')}
           onClick={onCtaClick}
         >
-          {ctaLabel}
+          <span className="oc-cta-label">{ctaLabel}</span>
         </button>
       </div>
     </div>

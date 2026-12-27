@@ -240,7 +240,7 @@
   position:absolute;
   left:0;right:0;
   margin-left:auto;margin-right:auto;
-  top:calc(var(--u) * 12);
+  top:calc(var(--u) * 18);
   width:calc(var(--u) * 62);      /* V1 实测 67px ≈ 62u */
 }
 

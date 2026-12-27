@@ -673,14 +673,7 @@ export function SettingsPage({
   const gid = grp ? (GROUPS[grp] ? grp : LEGACY_GROUP_ALIASES[grp] ?? null) : null
   const g = gid ? GROUPS[gid] ?? null : null
 
-  // 兼容旧直链 `?tab=set&grp=school|work|career|employed`：直接跳新版可视化设置页
-  useEffect(() => {
-    if ((gid === 'school' || gid === 'work') && onOpenOutdoor) {
-      onOpenOutdoor(gid)
-    }
-  }, [gid, onOpenOutdoor])
-
-  if (!g || ((gid === 'school' || gid === 'work') && onOpenOutdoor)) {
+  if (!g) {
     return (
       <>
         <NavHead title="设置" onBack={onExit} />

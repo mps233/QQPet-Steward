@@ -4,9 +4,9 @@ import { liveSchoolCourseLabel, schoolDurationMinutes } from '../lib/school-cour
 import { Switch } from './form'
 import {
   IconBolt,
+  IconBook,
   IconClock,
   IconTreeNode,
-  IconWorkBag,
   OutdoorProgressBar,
   OutdoorShell,
   OutdoorStepper,
@@ -106,8 +106,8 @@ export function SchoolConfigPage({
       variant="school"
       onBack={onBack}
       topRightButtons={[
+        { title: '切换到打工设置', icon: <IconBook />, onClick: onOpenWork },
         { title: '职业树', icon: <IconTreeNode />, onClick: onOpenPlan },
-        { title: '切换到打工设置', icon: <IconWorkBag />, onClick: onOpenWork },
       ]}
       headerPlaque={
         <div className="oc-chalk-overlay">

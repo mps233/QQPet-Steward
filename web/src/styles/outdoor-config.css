@@ -122,7 +122,7 @@ main section[data-page="work"]:not([data-page="main"]) {
   border: 1.5px solid rgba(255, 255, 255, 0.88);
   background: rgba(254, 249, 241, 0.92);
   box-shadow: 0 3px 10px rgba(56, 36, 18, 0.22);
-  color: #a65b25;
+  color: #be6321;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -1034,40 +1034,96 @@ main section[data-page="work"]:not([data-page="main"]) {
 /* 1:1 原版无外描边果冻橙主按钮（舒展 108×46 + Regular 400 轻字 + 左上果冻双高光） */
 .oc-cta-btn {
   position: relative;
+  overflow: hidden;
   min-width: 108px;
   height: 46px;
   padding: 0 16px;
-  border: 0;
+  border: 1.5px solid #e07b00;
   border-radius: 14px;
-  background: linear-gradient(180deg, #ffba30 0%, #ff9b12 56%, #f48604 100%);
+  background: linear-gradient(180deg, #ffac1c 0%, #ff980d 58%, #f58804 100%);
   box-shadow:
-    0 2.5px 0 #dc7804,
-    0 5px 12px rgba(226, 122, 0, 0.22),
-    inset 0 1.5px 0 rgba(255, 248, 224, 0.7);
-  color: #4c2706;
+    inset 0 -3px 0 rgba(214, 108, 0, 0.52),
+    inset 0 1.5px 0 rgba(255, 236, 174, 0.42),
+    0 3px 8px rgba(226, 122, 0, 0.16);
+  color: #522904;
   font-size: 16.5px;
-  font-weight: 400;
+  font-weight: 500;
   letter-spacing: 0.4px;
   cursor: pointer;
   flex-shrink: 0;
   transition: transform 0.1s ease, box-shadow 0.1s ease;
 }
+.oc-cta-label {
+  position: relative;
+  z-index: 2;
+}
 .oc-cta-btn::before {
   content: '';
   position: absolute;
-  left: 8px;
-  top: 6px;
-  width: 7px;
-  height: 4px;
+  z-index: 3;
+  left: 4.5px;
+  top: 4px;
+  width: 8.5px;
+  height: 4.2px;
   border-radius: 999px;
-  background: rgba(255, 255, 255, 0.62);
-  transform: rotate(-30deg);
+  background: rgba(255, 246, 206, 0.72);
+  transform: rotate(-42deg);
   pointer-events: none;
 }
+/* 已开启（学习已开 / 打工已开）：1:1 复刻官方进行中（冒险中/学习中）草绿斜纹动态按钮 */
+.oc-cta-btn.on {
+  border-color: #77ae34;
+  background: linear-gradient(180deg, #a7e05b 0%, #9cd851 100%);
+  box-shadow:
+    inset 0 -3px 0 rgba(102, 155, 28, 0.48),
+    inset 0 1.5px 0 rgba(236, 255, 198, 0.38),
+    0 3px 8px rgba(110, 166, 36, 0.16);
+  color: #275100;
+}
+.oc-cta-btn.on::before {
+  background: rgba(255, 255, 255, 0.86);
+}
+.oc-cta-btn.on::after {
+  content: '';
+  position: absolute;
+  z-index: 1;
+  top: 0;
+  bottom: 0;
+  left: -26px;
+  right: 0;
+  background: repeating-linear-gradient(
+    116deg,
+    rgba(226, 255, 176, 0.28) 0px,
+    rgba(226, 255, 176, 0.28) 11.68px,
+    transparent 11.68px,
+    transparent 23.37px
+  );
+  animation: oc-cta-stripes 1.15s linear infinite;
+  will-change: transform;
+  pointer-events: none;
+}
+@keyframes oc-cta-stripes {
+  from {
+    transform: translate3d(0, 0, 0);
+  }
+  to {
+    transform: translate3d(26px, 0, 0);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .oc-cta-btn.on::after {
+    animation: none;
+  }
+}
+/* 未开启（开启学习 / 开启打工）：1:1 官方橙黄开始按钮，邀请点击开启 */
 .oc-cta-btn.off {
-  background: linear-gradient(180deg, #e2d3bc 0%, #cbb79a 100%);
-  box-shadow: 0 2.5px 0 #a38e70;
-  color: #5d462e;
+  border-color: #e07b00;
+  background: linear-gradient(180deg, #ffac1c 0%, #ff980d 58%, #f58804 100%);
+  box-shadow:
+    inset 0 -3px 0 rgba(214, 108, 0, 0.52),
+    inset 0 1.5px 0 rgba(255, 236, 174, 0.42),
+    0 3px 8px rgba(226, 122, 0, 0.16);
+  color: #522904;
 }
 .oc-cta-btn:active {
   transform: translateY(2px);

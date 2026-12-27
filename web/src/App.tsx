@@ -154,6 +154,13 @@ function DashboardApp({ onLoginRequired }: { onLoginRequired: () => void }) {
   /** 0 总览 / 1 内页 / 2 二级（设置分组 · 日志子页） */
   const depthOf = (loc: { page: PageKey; grp: string | null; sub: string | null }): number =>
     loc.page === 'main' ? 0 : loc.grp || loc.sub ? 2 : 1
+  /** 设置二级里的可视化学习/打工页（含旧直链别名 career/employed） */
+  const outdoorSubOf = (p: PageKey, g: string | null): 'school' | 'work' | null => {
+    if (p !== 'set' || !g) return null
+    if (g === 'school' || g === 'career') return 'school'
+    if (g === 'work' || g === 'employed') return 'work'
+    return null
+  }
   /** 引导是盖在当前视图上的一层（`?guide=1`），转场层级 +1 —— 打开 = fwd、关闭 = back，
    *  与其他页面的进出方向一致。 */
   const depthOfView = (v: View): number => depthOf(v) + (v.guide ? 1 : 0)
@@ -517,40 +524,41 @@ function DashboardApp({ onLoginRequired }: { onLoginRequired: () => void }) {
   //    background-color（那条路靠 CSS 的 --qp-statusbar，本身已经对）。
   useLayoutEffect(() => {
     const root = document.documentElement
+    const effectivePage: PageKey = outdoorSubOf(page, grp) ?? page
     // 引导退场的那 320ms 里它还在屏幕上，状态栏色不能先跳回设置页的白
-    root.setAttribute('data-page', guideVisible ? 'onboarding' : page)
+    root.setAttribute('data-page', guideVisible ? 'onboarding' : effectivePage)
     // 用主题解析结果而不是系统偏好：手动切深色时状态栏也要跟着暗
     const dark = theme.dark
     let want = '#FFFFFF' // 内页顶栏是白的
     if (guideVisible) {
       want = dark ? '#27231D' : '#FCF7ED'
-    } else if (page === 'main') {
+    } else if (effectivePage === 'main') {
       const v = getComputedStyle(root).getPropertyValue('--qp-statusbar').trim()
       want = v || (dark ? '#A9722D' : '#D5A758') // CSS 变量读不到时的兜底
-    } else if (page === 'plan') {
+    } else if (effectivePage === 'plan') {
       // **职业树是整屏深棕页面**，状态栏那条带不能跟着内页白底 ——
       // PWA 全屏时 body 的 padding-top 露出的是 html 底色，
       // 而 html[data-page] 规则把所有内页设成 #fff，职业树顶部就会白一条
       // （用户实报「手机上 PWA 顶部是白色的」）。
       // 取职业树背景渐变的**顶部色** #5D4443（见 career-tree.css 的 --ct-bg-top）。
       want = '#5D4443'
-    } else if (page === 'adv') {
+    } else if (effectivePage === 'adv') {
       // 冒险手账是米色页面（透明 navhead 叠在奶油渐变上），跟着内页白底会在
       // PWA 顶部露出白带。取页头渐变顶部实测色。
       want = '#FAF0DA'
-    } else if (page === 'shot') {
+    } else if (effectivePage === 'shot') {
       // 实时画面页头是暖白半透明（见 live.css），同样跟着内页白底会露白带。
       want = '#FFFAF1'
-    } else if (page === 'school') {
+    } else if (effectivePage === 'school') {
       want = '#AF8D74'
-    } else if (page === 'work') {
+    } else if (effectivePage === 'work') {
       want = '#BAADA4'
     }
     // 背景选择面板开着时，页身被 .bgmask 压暗 42%，但那条带是系统画的、DOM 盖不到。
     // 不把它的颜色一起压暗，面板一打开顶部就会亮一条（用户实报）。
     // 这里同时写三处：meta（iOS 18-）、html 的 background-color（iOS 26+ 采样，
     // 靠 CSS 的 html[data-sheet] 规则读取 --qp-sheet-statusbar）、以及 want 本身。
-    if (bgSheetOpen && page === 'main' && !guideVisible) {
+    if (bgSheetOpen && effectivePage === 'main' && !guideVisible) {
       want = dimStatusbar(want)
       root.setAttribute('data-sheet', 'open')
       root.style.setProperty('--qp-sheet-statusbar', want)
@@ -563,7 +571,7 @@ function DashboardApp({ onLoginRequired }: { onLoginRequired: () => void }) {
       // （媒体查询本身没法被 JS 改写，所以只能这样对齐。）
       m.setAttribute('content', want)
     })
-  }, [page, scene.scene, scene.dark, theme.dark, guideVisible, bgSheetOpen])
+  }, [page, grp, scene.scene, scene.dark, theme.dark, guideVisible, bgSheetOpen])
 
   // 面板只属于总览页：一旦离开（按钮/侧滑/直链），把它关掉，
   // 否则回到总览时会带着上次的 open=true 又弹出来。
@@ -834,6 +842,33 @@ function DashboardApp({ onLoginRequired }: { onLoginRequired: () => void }) {
       )
     }
     if (p === 'set') {
+      const outdoorSub = outdoorSubOf(p, v.grp)
+      if (outdoorSub === 'school') {
+        return (
+          <section className="card" data-page="school">
+            <SchoolConfigPage
+              data={d}
+              onSave={saveOne}
+              onBack={backSub}
+              onOpenWork={() => openSub('grp', 'work')}
+              onOpenPlan={() => go('plan')}
+            />
+          </section>
+        )
+      }
+      if (outdoorSub === 'work') {
+        return (
+          <section className="card" data-page="work">
+            <WorkConfigPage
+              data={d}
+              onSave={saveOne}
+              onBack={backSub}
+              onOpenSchool={() => openSub('grp', 'school')}
+              onOpenPlan={() => go('plan')}
+            />
+          </section>
+        )
+      }
       return (
         <section className="card" data-page="set">
           <SettingsPage
@@ -846,7 +881,7 @@ function DashboardApp({ onLoginRequired }: { onLoginRequired: () => void }) {
             onOpen={(id) => openSub('grp', id)}
             onBackSub={backSub}
             onOnboarding={openGuide}
-            onOpenOutdoor={(t) => go(t)}
+            onOpenOutdoor={(t) => openSub('grp', t)}
           />
         </section>
       )
