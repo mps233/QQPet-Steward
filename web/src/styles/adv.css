@@ -1,100 +1,104 @@
-/* 冒险记录 ·「冒险手账」游戏风格。
+/* 冒险记录 & 冒险设置 · 户外手账风格（挂在 OutdoorShell 内）
    独立 .adv-* 命名空间：不复用也不覆盖 app.css 里旧的 .advchart/.advlist/.arow
-   （那些规则仍被收益记录页共用）。
-   旧的 .pgsec 白卡骨架在冒险页已停用，本页的留白全部由 .adv-sec / .adv-card 提供。
+   （那些规则仍被收益记录页共用）。 */
 
-   页面底色必须用带 :not(...) 的选择器：app.css 的
-   `main section[data-page]:not([data-page="main"])` 特异性是 (0,2,2)，
-   裸 `section[data-page="adv"]` 只有 (0,1,1)，压不住。 */
-
-main section[data-page="adv"]:not([data-page="main"]) {
-  /* ⚠️ 径向渐变的纵向尺寸**必须写死 px**，不能用百分比：
-     内页现在 height:auto（见 app.css 那条），页面总高 = 内容高（实测 22558px），
-     写 42% 就变成 9000px 高的巨型光晕，整个列表区都泛黄。
-     光晕只是给页头那一块打光，360px 足够。 */
-  background:
-    radial-gradient(120% 360px at 50% 0%, rgba(241, 209, 136, 0.18), rgba(241, 209, 136, 0) 72%),
-    #fcf7ed;
+/* ---------- 顶部头牌微调（适配 860×615 hero_adventure.jpg 航海皮革图板） & 页签小图 ---------- */
+.oc-hero--adventure .oc-sign-cap-slot {
+  top: 23.2%;
+  height: 7.8%;
 }
-
-/* The adventure log is a long page, but the scrollbar track is visual chrome
-   that steals ~15px from every card. Keep .page-slot scrollable and only hide
-   its painted scrollbar on Chromium/WebKit; wheel, trackpad and touch scroll
-   continue to work. */
-html[data-page="adv"] .page-slot.page-enter {
-  scrollbar-width: none;
+.oc-hero--adventure .oc-sign-cap-text {
+  color: #4f2a0d;
+  font-size: 12.5px;
+  font-weight: 800;
+  letter-spacing: 1.2px;
+  text-shadow: 0 1px 0 rgba(255, 240, 212, 0.55);
 }
-html[data-page="adv"] .page-slot.page-enter::-webkit-scrollbar {
-  display: none;
-  width: 0;
-  height: 0;
+.oc-hero--adventure .oc-sign-title-slot {
+  top: 37.5%;
+  height: 12.6%;
 }
-
-section[data-page="adv"] .navhead {
-  background: transparent;
-  border-bottom: 0;
+.oc-hero--adventure .oc-sign-title {
+  color: #4d2a0d;
+  text-shadow: 0 1px 0 rgba(255, 250, 236, 0.85), 0 2px 6px rgba(120, 74, 24, 0.14);
 }
-section[data-page="adv"] .navhead .navtitle {
-  color: #5d3a12;
-}
-
-.adv-page {
-  padding: 0 0 28px;
-}
-
-/* ---------- 顶部横幅：官方「记录房间」墙纸 + 品牌行 ---------- */
-.adv-hero {
-  position: relative;
-  padding: 10px 14px 0;
-  background: #f8efd9 url('/qp-icons/bg/room-record.jpg') center 26% / cover no-repeat;
-}
-.adv-hero::before {
-  content: '';
+.oc-adv-sub-slot {
   position: absolute;
-  inset: 0;
-  pointer-events: none;
-  background: linear-gradient(
-    180deg,
-    rgba(252, 247, 237, 0.22) 0%,
-    rgba(252, 247, 237, 0.46) 42%,
-    rgba(252, 247, 237, 0.86) 74%,
-    #fcf7ed 100%
-  );
-}
-.adv-brand {
-  position: relative;
+  left: 0;
+  right: 0;
+  top: 51.2%;
+  height: 7.4%;
   display: flex;
   align-items: center;
-  gap: 10px;
-  min-height: 76px;
-  padding: 2px 2px 16px;
+  justify-content: center;
+  padding: 0 18%;
 }
-.adv-logo {
-  flex: none;
-  width: 46px;
-  height: 46px;
-  object-fit: contain;
-  filter: drop-shadow(0 3px 5px rgba(120, 70, 10, 0.25));
+.oc-hero--adventure .oc-sign-bar-slot {
+  top: 60.8%;
 }
-.adv-brand-main {
-  flex: 1;
-  min-width: 0;
+.oc-hero--adventure .oc-stripe-bar {
+  width: 164px;
+  background: rgba(88, 52, 20, 0.72);
+  border-color: rgba(126, 80, 34, 0.36);
+  box-shadow:
+    inset 0 1.5px 3px rgba(42, 22, 6, 0.32),
+    0 1px 0 rgba(255, 250, 236, 0.65);
 }
-.adv-title {
-  margin: 0;
-  font-size: 20px;
-  font-weight: 800;
-  line-height: 1.2;
-  letter-spacing: 0.06em;
-  color: #5d3a12;
-  text-shadow: 0 1px 0 rgba(255, 255, 255, 0.75);
+.oc-adv-sub-text {
+  color: #7c4c1e;
+  font-size: 11.5px;
+  font-weight: 700;
+  letter-spacing: 0.3px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-variant-numeric: tabular-nums;
+  text-shadow: 0 1px 0 rgba(255, 250, 236, 0.78);
+}
+
+/* ---------- 纸页内容容器 & 顶部范围工具条 ---------- */
+.adv-sheet-flow {
+  padding: 0 0 10px;
+}
+
+.adv-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 0 2px 10px;
 }
 .adv-meta {
-  margin: 3px 0 0;
+  flex: 1;
+  min-width: 0;
+  margin: 0;
   font-size: 11px;
-  line-height: 1.5;
+  line-height: 1.45;
   color: #8a6a3b;
   font-variant-numeric: tabular-nums;
+}
+
+/* 设置页签时间输入框：>= 16px 防 iOS 缩放，与步进胶囊等宽等高对齐 */
+.adv-time-input {
+  width: 112px;
+  height: 32px;
+  padding: 0 12px;
+  border-radius: 999px;
+  border: 1px solid #e6cfa8;
+  background: #fffdf7;
+  color: #5b3716;
+  font: inherit;
+  font-size: 16px;
+  font-weight: 700;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+  box-shadow: inset 0 1px 2px rgba(130, 88, 36, 0.08);
+  outline: none;
+  transition: border-color 0.16s, box-shadow 0.16s;
+}
+.adv-time-input:focus {
+  border-color: #e7a21c;
+  box-shadow: 0 0 0 3px rgba(231, 162, 28, 0.18);
 }
 
 .adv-date {
@@ -136,15 +140,28 @@ section[data-page="adv"] .navhead .navtitle {
   box-shadow: 0 0 0 3px rgba(231, 162, 28, 0.18), 0 2px 8px rgba(120, 70, 10, 0.12);
 }
 
-/* ---------- 摘要卡：压在横幅下沿 ---------- */
+/* ---------- 摘要卡 ---------- */
 .adv-sum {
   position: relative;
-  margin: -4px 0 0;
+  overflow: hidden;
+  margin: 0;
   padding: 14px 14px 12px;
-  border-radius: 18px;
-  background: linear-gradient(180deg, rgba(255, 253, 247, 0.95), rgba(255, 250, 238, 0.93));
-  box-shadow: 0 10px 26px rgba(140, 95, 35, 0.14), inset 0 1px 0 rgba(255, 255, 255, 0.95),
-    inset 0 0 0 1px rgba(228, 198, 140, 0.55);
+  border-radius: 16px;
+  background: linear-gradient(180deg, rgba(255, 253, 247, 0.96), rgba(255, 249, 235, 0.94));
+  box-shadow: 0 6px 18px rgba(140, 95, 35, 0.1), inset 0 1px 0 rgba(255, 255, 255, 0.95),
+    inset 0 0 0 1px rgba(228, 198, 140, 0.58);
+}
+.adv-sum-chest {
+  position: absolute;
+  right: -6px;
+  top: -8px;
+  width: 68px;
+  height: 68px;
+  object-fit: contain;
+  opacity: 0.14;
+  pointer-events: none;
+  user-select: none;
+  transform: rotate(8deg);
 }
 .adv-net-row {
   display: flex;
@@ -258,55 +275,113 @@ section[data-page="adv"] .navhead .navtitle {
 .adv-gains {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px;
+  gap: 8px;
   margin-top: 11px;
-  padding-top: 10px;
+  padding-top: 11px;
   border-top: 1px dashed rgba(228, 198, 140, 0.75);
 }
+/* 果冻斜纹糖果气泡：1:1 对齐底部「冒险已开」按钮（斜纹底 + 立体底边 + 左上高光豆 + 清晰描边） */
 .adv-gain {
+  position: relative;
+  overflow: hidden;
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  padding: 3px 8px 3px 4px;
-  border-radius: 999px;
-  background: #fff8e9;
-  box-shadow: inset 0 0 0 1px rgba(235, 208, 158, 0.8);
-  font-size: 11px;
-  color: #7a5523;
+  height: 29px;
+  padding: 0 10px 1px 7px;
+  border-radius: 10px;
+  border: 1.5px solid #d9a44b;
+  background: linear-gradient(180deg, #ffe299 0%, #f8cf6e 100%);
+  box-shadow:
+    inset 0 -2px 0 rgba(182, 118, 22, 0.36),
+    inset 0 1.5px 0 rgba(255, 252, 232, 0.62),
+    0 2px 5px rgba(176, 120, 32, 0.16);
+  font-size: 11.5px;
+  font-weight: 600;
+  color: #5b3306;
   font-variant-numeric: tabular-nums;
 }
-.adv-gain img {
+.adv-gain::before {
+  content: '';
+  position: absolute;
+  z-index: 3;
+  left: 4px;
+  top: 3px;
+  width: 6.5px;
+  height: 3px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.86);
+  transform: rotate(-38deg);
+  pointer-events: none;
+}
+.adv-gain::after {
+  content: '';
+  position: absolute;
+  z-index: 1;
+  inset: 0;
+  background: repeating-linear-gradient(
+    116deg,
+    rgba(255, 255, 255, 0.24) 0px,
+    rgba(255, 255, 255, 0.24) 7.5px,
+    transparent 7.5px,
+    transparent 15px
+  );
+  pointer-events: none;
+}
+.adv-gain > * {
+  position: relative;
+  z-index: 2;
+}
+.adv-stat-ico {
   width: 17px;
   height: 17px;
-  object-fit: contain;
+  flex-shrink: 0;
+  display: block;
+  filter: drop-shadow(0 1px 1px rgba(0, 0, 0, 0.14));
 }
 .adv-gain b {
-  font-weight: 700;
+  font-weight: 800;
 }
 .adv-gain em {
   font-style: normal;
-  color: #b09a76;
+  font-weight: 600;
+  opacity: 0.72;
 }
 .adv-gain.energy {
-  background: #eaf7ff;
-  box-shadow: inset 0 0 0 1px #cbe9fb;
+  border-color: #3695d4;
+  background: linear-gradient(180deg, #84d8ff 0%, #5ec2f9 100%);
+  box-shadow:
+    inset 0 -2px 0 rgba(28, 114, 178, 0.42),
+    inset 0 1.5px 0 rgba(232, 250, 255, 0.65),
+    0 2px 5px rgba(54, 149, 212, 0.2);
+  color: #083d66;
 }
 .adv-gain.energy b {
-  color: #0077b8;
+  color: #042d4f;
 }
 .adv-gain.clean {
-  background: #f1fae6;
-  box-shadow: inset 0 0 0 1px #d9edc2;
+  border-color: #77ae34;
+  background: linear-gradient(180deg, #ade463 0%, #9ad64f 100%);
+  box-shadow:
+    inset 0 -2px 0 rgba(102, 155, 28, 0.46),
+    inset 0 1.5px 0 rgba(238, 255, 206, 0.52),
+    0 2px 5px rgba(110, 166, 36, 0.2);
+  color: #254e00;
 }
 .adv-gain.clean b {
-  color: #4d8a12;
+  color: #193a00;
 }
 .adv-gain.mood {
-  background: #fff3e2;
-  box-shadow: inset 0 0 0 1px #f8dfc0;
+  border-color: #df6b66;
+  background: linear-gradient(180deg, #ffb9b0 0%, #ff998f 100%);
+  box-shadow:
+    inset 0 -2px 0 rgba(196, 68, 64, 0.38),
+    inset 0 1.5px 0 rgba(255, 240, 236, 0.65),
+    0 2px 5px rgba(223, 107, 102, 0.2);
+  color: #6b1d19;
 }
 .adv-gain.mood b {
-  color: #b45e1b;
+  color: #50100d;
 }
 .adv-gains.is-empty {
   padding-top: 2px;
@@ -317,7 +392,7 @@ section[data-page="adv"] .navhead .navtitle {
 
 /* ---------- 分节 ---------- */
 .adv-sec {
-  margin: 18px 12px 0;
+  margin: 14px 0 0;
 }
 .adv-sec-h {
   display: flex;
@@ -621,7 +696,8 @@ section[data-page="adv"] .navhead .navtitle {
   align-items: center;
   gap: 4px;
 }
-.adv-legend img {
+.adv-legend img,
+.adv-legend .adv-stat-ico {
   width: 15px;
   height: 15px;
   object-fit: contain;
@@ -792,8 +868,8 @@ section[data-page="adv"] .navhead .navtitle {
   align-items: center;
   justify-content: center;
   gap: 8px;
-  min-height: 60vh;
-  padding: 24px;
+  min-height: 220px;
+  padding: 24px 16px;
   text-align: center;
   color: #8a6a3b;
 }
@@ -817,16 +893,6 @@ section[data-page="adv"] .navhead .navtitle {
 
 /* ---------- 窄屏 ---------- */
 @media (max-width: 374px) {
-  .adv-brand {
-    gap: 8px;
-  }
-  .adv-logo {
-    width: 40px;
-    height: 40px;
-  }
-  .adv-title {
-    font-size: 18px;
-  }
   .adv-date {
     padding: 0 6px 0 8px;
   }

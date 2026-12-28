@@ -3,7 +3,7 @@ import { assetUrl } from '../lib/connection'
 import { icon } from '../lib/icons'
 
 /** 实景头图与裁切后 3D 道具图的版本号（覆盖同名图片后 +1 破除 max-age=3600 缓存） */
-export const OUTDOOR_ASSET_VER = 5
+export const OUTDOOR_ASSET_VER = 9
 
 export const outdoorAsset = (path: string) =>
   assetUrl(`${path}?v=${OUTDOOR_ASSET_VER}`)
@@ -63,6 +63,142 @@ export function IconTicket() {
   return (
     <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
       <path d="M4 6a2 2 0 0 0-2 2v2.2a1.8 1.8 0 0 1 0 3.6V16a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-2.2a1.8 1.8 0 0 1 0-3.6V8a2 2 0 0 0-2-2H4Zm5 3h6a1 1 0 1 1 0 2H9a1 1 0 1 1 0-2Zm0 4h4a1 1 0 1 1 0 2H9a1 1 0 1 1 0-2Z" />
+    </svg>
+  )
+}
+
+/* ---- 文件夹页签统一单色暖棕剪影图标（1:1 复刻官方学习页签 #b16834 实心+镂空风格） ---- */
+
+export function IconTabIntel() {
+  return (
+    <svg className="oc-tab-svg" viewBox="0 0 24 24" aria-hidden="true">
+      <defs>
+        <mask id="oc-tab-mask-intel">
+          <rect width="24" height="24" fill="#fff" />
+          <path
+            d="M12.9 7.6c-1.55 0-2.1 1.05-1.15 2.0l.95.95c.95.95.35 2.1-1.25 2.1"
+            fill="none"
+            stroke="#000"
+            strokeWidth="1.6"
+            strokeLinecap="round"
+            transform="rotate(-24 12 10.2)"
+          />
+        </mask>
+      </defs>
+      <g transform="rotate(38 12 12)">
+        <path
+          d="M12 2.4c-4.05 0-6.85 2.95-6.85 6.6 0 2.35 1.25 4.25 2.65 5.85.55.62.9 1.28 1.05 1.95h6.3c.15-.67.5-1.33 1.05-1.95 1.4-1.6 2.65-3.5 2.65-5.85 0-3.65-2.8-6.6-6.85-6.6Z"
+          fill="currentColor"
+          mask="url(#oc-tab-mask-intel)"
+        />
+        <path d="M9 18.4h6c0 1.85-1.35 3.2-3 3.2s-3-1.35-3-3.2Z" fill="currentColor" />
+      </g>
+    </svg>
+  )
+}
+
+export function IconTabStrength() {
+  return (
+    <svg className="oc-tab-svg" viewBox="0 0 24 24" aria-hidden="true">
+      <defs>
+        <mask id="oc-tab-mask-strength">
+          <rect width="24" height="24" fill="#fff" />
+          <path
+            d="M3.2 10.7c2.4-.55 4.9.3 6.2 2.1"
+            fill="none"
+            stroke="#000"
+            strokeWidth="1.55"
+            strokeLinecap="round"
+          />
+          <rect
+            x="13.5"
+            y="14.7"
+            width="5.2"
+            height="2.7"
+            rx="1.1"
+            transform="rotate(-42 16.1 16.05)"
+            fill="#000"
+          />
+        </mask>
+      </defs>
+      <path
+        d="M8.8 3.2c3.5-.8 7.3 1.3 8.9 4.9.85 1.9.9 3.6.7 4.7l2 2c.7.7.7 1.85 0 2.55l-3 3c-.7.7-1.85.7-2.55 0l-1.9-1.9c-1.5.25-3.4-.15-5.1-1.05-2.6-1.35-4.3-3.5-4.1-5.6.12-1.25.85-2.1 1.75-2.5-.6-2.8 1-5.55 3.3-6.1Z"
+        fill="currentColor"
+        mask="url(#oc-tab-mask-strength)"
+      />
+    </svg>
+  )
+}
+
+export function IconTabCharm() {
+  return (
+    <svg className="oc-tab-svg" viewBox="0 0 24 24" aria-hidden="true">
+      <defs>
+        <mask id="oc-tab-mask-charm">
+          <rect width="24" height="24" fill="#fff" />
+          <circle cx="12" cy="12.3" r="1.25" fill="#000" />
+          <g stroke="#000" strokeWidth="1.35" strokeLinecap="round">
+            <line x1="12" y1="9.2" x2="12" y2="6.9" />
+            <line x1="12" y1="9.2" x2="12" y2="6.9" transform="rotate(72 12 12.3)" />
+            <line x1="12" y1="9.2" x2="12" y2="6.9" transform="rotate(144 12 12.3)" />
+            <line x1="12" y1="9.2" x2="12" y2="6.9" transform="rotate(216 12 12.3)" />
+            <line x1="12" y1="9.2" x2="12" y2="6.9" transform="rotate(288 12 12.3)" />
+          </g>
+        </mask>
+      </defs>
+      <g fill="currentColor" mask="url(#oc-tab-mask-charm)">
+        <circle cx="12" cy="7.2" r="4.3" />
+        <circle cx="12" cy="7.2" r="4.3" transform="rotate(72 12 12.3)" />
+        <circle cx="12" cy="7.2" r="4.3" transform="rotate(144 12 12.3)" />
+        <circle cx="12" cy="7.2" r="4.3" transform="rotate(216 12 12.3)" />
+        <circle cx="12" cy="7.2" r="4.3" transform="rotate(288 12 12.3)" />
+        <circle cx="12" cy="12.3" r="4.6" />
+      </g>
+    </svg>
+  )
+}
+
+export function IconTabCompass() {
+  return (
+    <svg className="oc-tab-svg" viewBox="0 0 24 24" aria-hidden="true">
+      <defs>
+        <mask id="oc-tab-mask-compass">
+          <rect width="24" height="24" fill="#fff" />
+          <circle cx="6.2" cy="5.7" r="1.25" fill="#000" />
+          <path d="M16.2 8.7l-2.3 5.5-5.5 2.3 2.3-5.5 5.5-2.3Z" fill="#000" />
+          <circle cx="12.3" cy="6.6" r="0.85" fill="#000" />
+          <circle cx="12.3" cy="18.6" r="0.85" fill="#000" />
+          <circle cx="6.3" cy="12.6" r="0.85" fill="#000" />
+          <circle cx="18.3" cy="12.6" r="0.85" fill="#000" />
+        </mask>
+      </defs>
+      <g fill="currentColor" mask="url(#oc-tab-mask-compass)">
+        <circle cx="6.2" cy="5.7" r="2.8" />
+        <circle cx="12.3" cy="12.6" r="8.6" />
+      </g>
+      <circle cx="12.3" cy="12.6" r="1.15" fill="currentColor" />
+    </svg>
+  )
+}
+
+export function IconTabChest() {
+  return (
+    <svg className="oc-tab-svg" viewBox="0 0 24 24" aria-hidden="true">
+      <defs>
+        <mask id="oc-tab-mask-chest">
+          <rect width="24" height="24" fill="#fff" />
+          <line x1="2.5" y1="11.6" x2="21.5" y2="11.6" stroke="#000" strokeWidth="1.5" />
+          <line x1="7.5" y1="4" x2="7.5" y2="11.6" stroke="#000" strokeWidth="1.2" />
+          <line x1="16.5" y1="4" x2="16.5" y2="11.6" stroke="#000" strokeWidth="1.2" />
+          <rect x="9.6" y="9.4" width="4.8" height="5" rx="1.4" fill="#000" />
+        </mask>
+      </defs>
+      <path
+        d="M6.8 4.4h10.4c2.55 0 4.3 2 4.3 4.8v7.6c0 1.65-1.35 2.95-3 2.95H5.5c-1.65 0-3-1.3-3-2.95V9.2c0-2.8 1.75-4.8 4.3-4.8Z"
+        fill="currentColor"
+        mask="url(#oc-tab-mask-chest)"
+      />
+      <rect x="10.7" y="10.5" width="2.6" height="2.8" rx="0.85" fill="currentColor" />
     </svg>
   )
 }
@@ -206,7 +342,7 @@ export function OutdoorShell({
   onCtaClick,
   modal,
 }: {
-  variant: 'school' | 'work'
+  variant: 'school' | 'work' | 'adventure'
   onBack: () => void
   topRightButtons: readonly OutdoorTopButton[]
   headerPlaque: ReactNode

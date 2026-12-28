@@ -12,28 +12,36 @@ html[data-page="school"]:not([data-page="main"]) {
 html[data-page="work"]:not([data-page="main"]) {
   background-color: #baada4;
 }
+html[data-page="adv"]:not([data-page="main"]) {
+  background-color: #a2c6df;
+}
 
 /* 顶部全出血：让实景头图直接铺到刘海 / 灵动岛 / macOS 交通灯背后，消除顶部纯色断层 */
 html[data-page="school"] body,
 html[data-page="work"] body,
+html[data-page="adv"] body,
 :root[data-qpet-desktop="macos"][data-page="school"] body,
-:root[data-qpet-desktop="macos"][data-page="work"] body {
+:root[data-qpet-desktop="macos"][data-page="work"] body,
+:root[data-qpet-desktop="macos"][data-page="adv"] body {
   padding-top: 0 !important;
 }
 
 html[data-page="school"] .page-slot.page-enter,
-html[data-page="work"] .page-slot.page-enter {
+html[data-page="work"] .page-slot.page-enter,
+html[data-page="adv"] .page-slot.page-enter {
   scrollbar-width: none;
 }
 html[data-page="school"] .page-slot.page-enter::-webkit-scrollbar,
-html[data-page="work"] .page-slot.page-enter::-webkit-scrollbar {
+html[data-page="work"] .page-slot.page-enter::-webkit-scrollbar,
+html[data-page="adv"] .page-slot.page-enter::-webkit-scrollbar {
   display: none;
   width: 0;
   height: 0;
 }
 
 main section[data-page="school"]:not([data-page="main"]),
-main section[data-page="work"]:not([data-page="main"]) {
+main section[data-page="work"]:not([data-page="main"]),
+main section[data-page="adv"]:not([data-page="main"]) {
   max-width: none;
   width: 100%;
   margin: 0;
@@ -75,6 +83,10 @@ main section[data-page="work"]:not([data-page="main"]) {
 
 .oc-hero--work {
   background: #baada4;
+}
+
+.oc-hero--adventure {
+  background: #a2c6df;
 }
 
 .oc-hero-bg {
@@ -400,8 +412,13 @@ main section[data-page="work"]:not([data-page="main"]) {
   z-index: 1;
 }
 .oc-folder-tab svg {
-  color: #b46024;
+  color: #b16834;
   flex-shrink: 0;
+}
+.oc-tab-svg {
+  width: 20px;
+  height: 20px;
+  display: block;
 }
 
 .oc-folder-tab.active {

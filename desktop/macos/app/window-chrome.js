@@ -21,7 +21,7 @@
       const style = document.createElement('style');
       style.id = styleId;
       style.textContent = `
-        :root[data-qpet-desktop="macos"]:not([data-page="school"]):not([data-page="work"]):not([data-page="plan"]) body {
+        :root[data-qpet-desktop="macos"]:not([data-page="school"]):not([data-page="work"]):not([data-page="plan"]):not([data-page="adv"]) body {
           padding-top: max(
             env(safe-area-inset-top, 0px),
             var(--desktop-top-inset, 0px)

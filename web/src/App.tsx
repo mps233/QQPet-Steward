@@ -543,9 +543,8 @@ function DashboardApp({ onLoginRequired }: { onLoginRequired: () => void }) {
       // 取职业树背景渐变的**顶部色** #5D4443（见 career-tree.css 的 --ct-bg-top）。
       want = '#5D4443'
     } else if (effectivePage === 'adv') {
-      // 冒险手账是米色页面（透明 navhead 叠在奶油渐变上），跟着内页白底会在
-      // PWA 顶部露出白带。取页头渐变顶部实测色。
-      want = '#FAF0DA'
+      // 冒险手账使用全出血实景冒险头图（hero_adventure.jpg 顶部天空均值色）
+      want = '#A2C6DF'
     } else if (effectivePage === 'shot') {
       // 实时画面页头是暖白半透明（见 live.css），同样跟着内页白底会露白带。
       want = '#FFFAF1'
@@ -791,10 +790,16 @@ function DashboardApp({ onLoginRequired }: { onLoginRequired: () => void }) {
       )
     }
     if (p === 'adv') {
+      // 冒险手账使用与学园/小镇同款的 OutdoorShell 全出血头图 + 自带返回圆钮
       return (
         <section className="card" data-page="adv">
-          <NavHead title="冒险记录" onBack={() => go('main')} />
-          <AdvPage />
+          <AdvPage
+            data={d}
+            onSave={saveOne}
+            onBack={() => go('main')}
+            onOpenSchool={() => go('school')}
+            onOpenPlan={() => go('plan')}
+          />
         </section>
       )
     }

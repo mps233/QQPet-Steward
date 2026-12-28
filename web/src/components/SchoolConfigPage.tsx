@@ -6,6 +6,9 @@ import {
   IconBolt,
   IconBook,
   IconClock,
+  IconTabCharm,
+  IconTabIntel,
+  IconTabStrength,
   IconTreeNode,
   OutdoorProgressBar,
   OutdoorShell,
@@ -32,25 +35,9 @@ const strOf = (ed: Record<string, unknown>, k: string, fb = ''): string => {
 }
 
 function TabIcon({ subject }: { subject: SubjectTab }) {
-  if (subject === '智力') {
-    return (
-      <svg width="17" height="17" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-        <path d="M9 21h6v-1.5H9V21zm3-19a7 7 0 0 0-4 12.74V17a1 1 0 0 0 1 1h6a1 1 0 0 0 1-1v-2.26A7 7 0 0 0 12 2z" />
-      </svg>
-    )
-  }
-  if (subject === '力量') {
-    return (
-      <svg width="17" height="17" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-        <path d="M18.5 8.5c-1.2 0-2.3.5-3 1.4V7a3 3 0 0 0-6 0v2.1c-.4-.1-.8-.1-1.2-.1A3.3 3.3 0 0 0 5 12.3v2.2A6.5 6.5 0 0 0 11.5 21h2A6.5 6.5 0 0 0 20 14.5v-3a3 3 0 0 0-1.5-3z" />
-      </svg>
-    )
-  }
-  return (
-    <svg width="17" height="17" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-      <path d="M12 2.5a3.2 3.2 0 0 1 2.9 4.5 3.2 3.2 0 0 1 4.1 4.1 3.2 3.2 0 0 1-1.6 5.8 3.2 3.2 0 0 1-5.4 2.1 3.2 3.2 0 0 1-5.4-2.1 3.2 3.2 0 0 1-1.6-5.8A3.2 3.2 0 0 1 9.1 7 3.2 3.2 0 0 1 12 2.5zm0 7a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5z" />
-    </svg>
-  )
+  if (subject === '智力') return <IconTabIntel />
+  if (subject === '力量') return <IconTabStrength />
+  return <IconTabCharm />
 }
 
 export function SchoolConfigPage({

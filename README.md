@@ -29,9 +29,9 @@ QQPet-Steward 代你玩 QQ 宠物。它通过 adb 连接 Android 手机，用 ui
 
 当前版本的仪表盘界面：
 
-<img src="docs/screens/overview-adventure.png" alt="左：总览页；右：冒险记录页" width="100%">
+<img src="docs/screens/overview-adventure.png" alt="左：总览页；右：冒险手账页" width="100%">
 
-*左：总览——宠物资料、今日数据、任务列表与运行控制。右：冒险记录——收益汇总、收益走势与逐次记录。*
+*左：总览——宠物资料、今日数据、任务列表与运行控制。右：冒险手账——收益走势、果冻属性气泡与冒险设置双页签。*
 
 <img src="docs/screens/school-work.png" alt="左：学习设置页（宠物学园）；右：打工设置页（职业小镇）" width="100%">
 
