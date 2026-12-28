@@ -1032,9 +1032,9 @@ class DeviceScenario:
         return parse_employed_ratio(ocr_screen(screen))
 
     def see_employed_remaining(self, screen):
-        """被雇佣面板剩余时间"剩余 00:44:00"：OCR 解析返回
-        (剩余秒数, x, y, score) 或 None（解析不到由调用方回退到只等分成比例）。"""
-        return parse_employed_remaining(ocr_screen(screen))
+        """被雇佣面板剩余时间：兼容旧版「剩余 00:44:00」与新版「工作中 2:32:55」/「制作中 09:02」，
+        OCR 解析返回 (剩余秒数, x, y, score) 或 None（解析不到由调用方回退到只等分成比例）。"""
+        return parse_activity_remaining(ocr_screen(screen))
 
     def employed_recall_ready(self, screen) -> bool:
         """单次判定被雇佣是否到召回时机（不等待）：
@@ -1133,7 +1133,7 @@ class DeviceScenario:
             # "明明空闲了却不打工"，日志里就是被排到 30 分钟后。读不到才用固定值兜底。
             secs: int | None = None
             try:
-                secs = self.read_remaining_seconds()
+                secs = self._log_employed_eta(self.screen())
             except Exception:
                 secs = None
             if secs and secs > 0:
@@ -1148,12 +1148,19 @@ class DeviceScenario:
         if check_interval is None:
             check_interval = self.check_interval
         last_log_at = 0.0
+        eta_logged = False
         while True:
             # 本循环全是 OCR 定位（剩余时间/分成比例/被雇佣中），
             # 不需要控件树快照（dump 一次 1~4s），只截图即可
             screen = self.screen()
             if self.employed_recall_ready(screen):
                 break
+            if not eta_logged:
+                eta_logged = True
+                try:
+                    self._log_employed_eta(screen)
+                except Exception:
+                    pass
             # 点击一次被雇佣画面防止设备休眠
             cur = self.see('employed_in', screen)
             if cur:
@@ -1164,6 +1171,43 @@ class DeviceScenario:
                 last_log_at = now
             time.sleep(check_interval)
         self._recall_employed()
+
+    def _detect_work_partner(self, source=None) -> str:
+        """识别新版进行中卡片上的伙伴/雇主宠物名（XML `content-desc="伙伴 <宠物名>"`）。
+        无伙伴（独自打工）或老版界面返回空串。"""
+        try:
+            if source is None:
+                dev = getattr(self, 'dev', None)
+                if dev is None or not hasattr(dev, 'hierarchy'):
+                    return ''
+                source = dev.hierarchy()
+            if source is None:
+                return ''
+            root = getattr(source, 'root', source)
+            if isinstance(root, str):
+                import xml.etree.ElementTree as ET
+                root = ET.fromstring(root)
+            if not hasattr(root, 'iter'):
+                return ''
+            for el in root.iter():
+                desc = (el.attrib.get('content-desc') or '').strip()
+                if desc.startswith('伙伴 ') or desc.startswith('伙伴：'):
+                    name = desc[3:].strip()
+                    if name:
+                        return name
+        except Exception:
+            pass
+        return ''
+
+    def _log_employed_eta(self, screen) -> int | None:
+        """读取被雇佣剩余时间并写一条供仪表盘 `work_eta()` 消费的进行中登记日志。"""
+        secs = self.read_remaining_seconds(screen)
+        if secs and secs > 0:
+            employer = self._detect_work_partner()
+            until = datetime.now() + timedelta(seconds=secs + DEFER_END_MARGIN_SECONDS)
+            emp_hint = f'（雇主 {employer}）' if employer else ''
+            log(f'检测到正在被雇佣{emp_hint}，预计 {secs} 秒后结束（{until:%H:%M:%S} 收尾）')
+        return secs
 
     def read_remaining_seconds(self, screen=None) -> int | None:
         """OCR 整屏剩余时间倒计时（兼容旧版「剩余 HH:MM:SS」与新版「工作中 44:59」/「制作中 10:00」），
@@ -1182,8 +1226,12 @@ class DeviceScenario:
         """
         self.leave_home()
         time.sleep(0.5)  # 出门后活动面板有几秒加载延迟
-        signs = {'school_in': 'school', 'work_in': 'work',
-                 'adventure_in': 'adventure', 'employed_in': 'employed'}
+        # 被雇佣优先于打工/学习：新版被雇佣卡片标题带「（被雇佣中）」，但底层面板仍带
+        # content-desc="打工中"，卡片倒计时也可能写「制作中/工作中」；
+        # 打工优先于学习：新版手工类打工（如缝补帆布包）卡片也写「制作中」，但底层带
+        # content-desc="打工中"，正常学习页不会匹配 work_in。
+        signs = {'employed_in': 'employed', 'work_in': 'work',
+                 'school_in': 'school', 'adventure_in': 'adventure'}
         for attempt in range(1, attempts + 1):
             screen = self.screen()
             for sign, kind in signs.items():
@@ -1221,10 +1269,18 @@ class DeviceScenario:
                 if secs is None:
                     secs = DEFER_FALLBACK_SECONDS
                     log(f'{desc}: 未识别到剩余时间，按兜底 {secs} 秒后再来收尾')
+                partner_hint = ''
+                if in_name == 'work_in' and desc in ('打工', '雇佣打工', '独自打工'):
+                    partner = self._detect_work_partner(source)
+                    if partner:
+                        desc = '雇佣打工'
+                        partner_hint = f'（伙伴 {partner}）'
+                    elif desc == '打工':
+                        desc = '独自打工'
                 until = datetime.now() + timedelta(seconds=secs + DEFER_END_MARGIN_SECONDS)
                 self.pending = {'in_name': in_name, 'end_name': end_name, 'until': until,
                                 'on_finish': on_finish, 'desc': desc, 'encourage': encourage}
-                log(f'{desc}: 进行中，预计 {secs} 秒后结束（{until:%H:%M:%S} 收尾），先调度其他任务')
+                log(f'{desc}: 进行中{partner_hint}，预计 {secs} 秒后结束（{until:%H:%M:%S} 收尾），先调度其他任务')
                 return True
             if attempt < DEFER_DETECTION_ATTEMPTS:
                 time.sleep(CLICK_INTERVAL)
@@ -1597,6 +1653,14 @@ class DeviceScenario:
                  'work': ('work_in', 'work_end', '打工'),
                  'adventure': ('adventure_in', 'adventure_end', '冒险')}
         in_name, end_name, desc = names[kind]
+        partner_hint = ''
+        if kind == 'work':
+            partner = self._detect_work_partner()
+            if partner:
+                desc = '雇佣打工'
+                partner_hint = f'（伙伴 {partner}）'
+            else:
+                desc = '独自打工'
         if kind in ('school', 'work'):
             # 鼓励按钮只在进行中页面常驻（结算页没有），登记 pending 离开前就地点击
             self._encourage_burst()
@@ -1604,7 +1668,7 @@ class DeviceScenario:
         self.pending = {'in_name': in_name, 'end_name': end_name, 'until': until,
                         'on_finish': lambda k=kind: count_cross(k), 'desc': desc,
                         'encourage': kind in ('school', 'work')}
-        log(f'检测到正在{desc}，预计 {secs} 秒后结束（{until:%H:%M:%S} 收尾），先调度其他任务')
+        log(f'检测到正在{desc}{partner_hint}，预计 {secs} 秒后结束（{until:%H:%M:%S} 收尾），先调度其他任务')
         return True
 
     def claim_settlement_ad_bonus(self, stage: str = '') -> int:
@@ -1649,18 +1713,21 @@ class DeviceScenario:
             or (has_new_gain and any(('工分' in t or '金币' in t) for t in texts))
         )
         if is_work:
-            hf_name = getattr(getattr(self.cfg, 'hire_friend', None), 'friend_name', '') or ''
-            hf_name = hf_name.strip()
-            if hf_name and any(hf_name in t for t in texts):
-                # 打工总结含雇佣好友名称：同时计一次雇佣好友（打工次数由调用方计）
-                n = increment_progress(HIRE_FRIEND_PROGRESS_FILE)
-                log(f'打工总结含雇佣好友 {hf_name}，已计入雇佣好友次数（{n} 次）')
+            parsed = parse_session_reward('work', texts)
+            is_employed_settle = bool(parsed.get('hired_by'))
+            if not is_employed_settle:
+                hf_name = getattr(getattr(self.cfg, 'hire_friend', None), 'friend_name', '') or ''
+                hf_name = hf_name.strip()
+                if hf_name and any(hf_name in t for t in texts):
+                    # 打工总结含雇佣好友名称：同时计一次雇佣好友（打工次数由调用方计）
+                    n = increment_progress(HIRE_FRIEND_PROGRESS_FILE)
+                    log(f'打工总结含雇佣好友 {hf_name}，已计入雇佣好友次数（{n} 次）')
             record_session_reward(
                 'work', texts,
                 {'location': getattr(getattr(self.cfg, 'work', None), 'location', '')})
-            # 结算页就在眼前，当场把「看视频 +N」补贴领掉（每次打工结束都领）
-            self.claim_settlement_ad_bonus('（结算页）')
-            return 'work'
+            # 结算页就在眼前，当场把「看视频 +N」/「广告任务 · 金币 +N」补贴领掉
+            self.claim_settlement_ad_bonus('（被雇佣结算页）' if is_employed_settle else '（结算页）')
+            return 'employed' if is_employed_settle else 'work'
         if self.see('adventure_end', screen, source):
             record_adventure_live(texts)
             return 'adventure'
@@ -1720,14 +1787,21 @@ class DeviceScenario:
         settle = self._detect_settlement(screen, None)
         if settle:
             return settle, True
-        if self.see('school_in', screen):
-            return 'school', False
-        if self.see('work_in', screen):
-            return 'work', False
-        if self.see('adventure_in', screen):
-            return 'adventure', False
+        # 顺序约束（2026-12-28 新版被雇佣真机实测证实）：
+        #   1. employed_in 必须排在最前：新版被雇佣卡片标题带「（被雇佣中）」，但底层
+        #      面板仍有 content-desc="打工中"、卡片倒计时可能写「制作中」或「工作中」，
+        #      排在后面会被 school_in / work_in 截胡；
+        #   2. work_in 排在 school_in 之前：新版手工类打工（如「缝补帆布包」）倒计时也写
+        #      「制作中」，靠底层 content-desc="打工中" 认出打工，避免被 school_in OCR
+        #      「制作中」误判成上课；正常学园页不含打工关键词，不会被 work_in 误伤。
         if self.see('employed_in', screen):
             return 'employed', False
+        if self.see('work_in', screen):
+            return 'work', False
+        if self.see('school_in', screen):
+            return 'school', False
+        if self.see('adventure_in', screen):
+            return 'adventure', False
         return None
 
     def probe_activity_state(self, attempts: int = BUSY_GATE_ATTEMPTS
@@ -1768,7 +1842,8 @@ class DeviceScenario:
                 continue
             kind, settled = hit
             if settled:
-                settle_names = {'school': '学习', 'work': '打工', 'adventure': '冒险'}
+                settle_names = {'school': '学习', 'work': '打工',
+                                'adventure': '冒险', 'employed': '被雇佣'}
                 log(f'启动实测: 检测到{settle_names.get(kind, kind)}结算页，点 quit 收尾')
                 if kind in ('school', 'work'):
                     # 结算页实测没有鼓励按钮（快速 3 轮不中即放弃），仅作兜底
@@ -1776,6 +1851,10 @@ class DeviceScenario:
                 DeviceScenario._exit_settlement(self, screen, label='启动实测')
                 return kind, True
             if kind == 'employed':
+                try:
+                    self._log_employed_eta(screen)
+                except Exception:
+                    pass
                 return kind, False
             if self.defer_wait and self._defer_busy(kind, screen):
                 return kind, False
@@ -1819,12 +1898,17 @@ class DeviceScenario:
             # 等完活动的语义；"打工总结"含雇佣好友名称时 _detect_settlement 已计雇佣）。
             # xpath 定位（分享/quit）source 传 None 按需 dump（结算页是低频路径）
             if settled:
-                settle_names = {'school': '学习', 'work': '打工', 'adventure': '冒险'}
-                log(f'出门后检测到{settle_names[kind]}结算页，点 quit 收尾')
+                settle_names = {'school': '学习', 'work': '打工',
+                                'adventure': '冒险', 'employed': '被雇佣'}
+                log(f'出门后检测到{settle_names.get(kind, kind)}结算页，点 quit 收尾')
                 if kind in ('school', 'work'):
                     # 结算页实测没有鼓励按钮（快速 3 轮不中即放弃），仅作兜底
                     self._encourage_burst()
                 DeviceScenario._exit_settlement(self, screen, label='结算页')
+                if kind == 'employed':
+                    # 与 _recall_employed() 保持一致：调用方（work/school/adventure）
+                    # 对 finished == 'employed' 不重复调用 count_cross
+                    count_cross('employed')
                 return kind
             if kind == 'school':
                 if self.defer_wait and self._defer_busy('school', screen):

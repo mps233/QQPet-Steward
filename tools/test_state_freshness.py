@@ -278,9 +278,10 @@ def test_classify_precedence() -> None:
         return classify(scen, object())
 
     check('结算页优先于进行中状态', cls(S(settle='work', signs=['school_in'])) == ('work', True))
-    check('进行中按 school > work > adventure > employed 顺序',
-          cls(S(signs=['work_in', 'school_in'])) == ('school', False)
-          and cls(S(signs=['employed_in', 'adventure_in'])) == ('adventure', False))
+    check('进行中按 employed > work > school > adventure 顺序',
+          cls(S(signs=['employed_in', 'work_in', 'school_in'])) == ('employed', False)
+          and cls(S(signs=['work_in', 'school_in'])) == ('work', False)
+          and cls(S(signs=['school_in', 'adventure_in'])) == ('school', False))
     check('都没有 → None', cls(S()) is None)
 
 

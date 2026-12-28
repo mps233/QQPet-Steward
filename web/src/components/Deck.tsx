@@ -13,8 +13,10 @@ const ICON: Record<string, string> = {
   上课: '/qp-icons/official/study_book.png',
   学习: '/qp-icons/official/study_book.png',
   打工: '/qp-icons/official/work_coin.png',
+  独自打工: '/qp-icons/official/work_coin.png',
   雇佣打工: '/qp-icons/official/work_coin.png',
   雇佣好友: '/qp-icons/official/work_coin.png',
+  被雇佣: '/qp-icons/official/work_coin.png',
   被雇佣检查: '/qp-icons/official/work_coin.png',
   冒险: '/qp-icons/official/cap_compass.png',
   护理: '/qp-icons/official/soap.png',
@@ -75,10 +77,13 @@ export function Deck({
       : stateKey === '上课' || stateKey === '学习' || q.pending_key === 'school'
         ? 'school'
         : stateKey === '打工' ||
+            stateKey === '独自打工' ||
             stateKey === '雇佣打工' ||
             stateKey === '雇佣好友' ||
+            stateKey === '被雇佣' ||
             stateKey === '被雇佣检查' ||
-            q.pending_key === 'work'
+            q.pending_key === 'work' ||
+            q.pending_key === 'hire_friend'
           ? 'work'
           : null
 
@@ -106,8 +111,15 @@ export function Deck({
       ? lastLine || '启动检查中…'
       : busyEta
         ? // 有"为什么在做这件事"的说明就先说它（如"打工要雇的「柠檬..」正忙，先去冒险；
-          // 到点回去雇他"）——剩余时间在右上角 hint 里已经有了，不必挤在这行
-          q.note || `剩余 ${hms(workRemaining ?? remain ?? 0)} · 结束后自动开启下一项`
+          // 到点回去雇他"）；否则若是打工三态（雇佣/被雇佣/独自），顺手标明伙伴或雇主
+          q.note ||
+            (stateKey === '雇佣打工'
+              ? `${eta?.partner ? `雇佣「${eta.partner}」` : '雇佣好友打工'} · 剩余 ${hms(workRemaining ?? remain ?? 0)}`
+              : stateKey === '被雇佣'
+                ? `${eta?.partner ? `雇主「${eta.partner}」` : '被好友雇佣打工'} · 剩余 ${hms(workRemaining ?? remain ?? 0)}`
+                : stateKey === '独自打工'
+                  ? `未雇佣伙伴 · 剩余 ${hms(workRemaining ?? remain ?? 0)}`
+                  : `剩余 ${hms(workRemaining ?? remain ?? 0)} · 结束后自动开启下一项`)
         : finishing
           ? '收尾中… · 结束后自动开启下一项'
           : curTask

@@ -102,8 +102,10 @@ export interface TodayDuration {
 export interface WorkEta {
   eta_clock: string
   remaining: number
-  /** 中文活动名：上课 / 打工 / 冒险 */
+  /** 中文活动名：上课 / 独自打工 / 雇佣打工 / 被雇佣 / 打工 / 冒险 */
   kind: string
+  /** 伙伴或雇主宠物名（雇佣打工 / 被雇佣时有值） */
+  partner?: string
 }
 
 export interface Shot {

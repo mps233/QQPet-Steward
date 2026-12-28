@@ -650,3 +650,209 @@ class TestHourglassAndSettings:
         assert ('ad', '（被雇佣召回）') in calls
         assert ('exit', '被雇佣召回') in calls
         assert ('count', 'employed') in calls
+
+    def test_v2_employed_in_beats_work_and_school_making_and_parses_remaining(self, monkeypatch):
+        """2026-12-28 真机实测回归：新版被雇佣卡片标题带「（被雇佣中）」，
+        但底层带 content-desc="打工中" 且进度文案可能是「制作中 09:02」，
+        必须判成 employed（不能被 school_in 的「制作中」或 work_in 的「打工中」截胡），
+        且 see_employed_remaining 能解析出 09:02 = 542 秒。"""
+        import numpy as np
+        from src import scenario as sc
+        from src import locators as loc
+
+        ocr_hits = [
+            ('云朵梦舍', 537, 276, 1.00),
+            ('织梦师', 537, 394, 1.00),
+            ('工分703/680', 538, 543, 1.00),
+            ('缝补帆布包（被雇佣中)', 280, 777, 0.98),
+            ('10分钟', 650, 778, 1.00),
+            ('制作中 09:02', 810, 1131, 0.95),
+            ('预计获得', 117, 2252, 1.00),
+            ('74', 300, 2252, 1.00),
+            ('召回', 924, 2252, 1.00),
+        ]
+        monkeypatch.setattr(sc, 'ocr_screen', lambda _img: ocr_hits)
+        monkeypatch.setattr(loc, '_ocr_texts_cached', lambda _img, _b=None: ocr_hits)
+
+        class _FakeDev:
+            def find_xpath(self, path, source=None):
+                # 模拟新版城镇底层面板的 content-desc="打工中"
+                if '打工中' in path:
+                    return (880, 2212)
+                return None
+            def find_xpath_bounds(self, path, source=None):
+                return None
+            def find_ui(self, sel):
+                return None
+
+        s = sc.DeviceScenario.__new__(sc.DeviceScenario)
+        s.dev = _FakeDev()
+        s.cfg = None
+        img = np.zeros((2412, 1080, 3), dtype=np.uint8)
+        assert s._classify_busy_screen(img) == ('employed', False)
+        rem = s.see_employed_remaining(img)
+        assert rem is not None and rem[0] == 9 * 60 + 2
+
+    def test_v2_self_crafting_work_not_misclassified_as_school(self, monkeypatch):
+        """自己打手工类工（无「被雇佣中」，卡片写「制作中 09:02」，底层带 content-desc="打工中"）
+        应识别为 work 而非 school。"""
+        import numpy as np
+        from src import scenario as sc
+        from src import locators as loc
+
+        ocr_hits = [
+            ('云朵梦舍', 537, 276, 1.00),
+            ('缝补帆布包', 280, 777, 0.98),
+            ('10分钟', 650, 778, 1.00),
+            ('制作中 09:02', 810, 1131, 0.95),
+            ('预计获得', 117, 2252, 1.00),
+            ('召回', 924, 2252, 1.00),
+        ]
+        monkeypatch.setattr(sc, 'ocr_screen', lambda _img: ocr_hits)
+        monkeypatch.setattr(loc, '_ocr_texts_cached', lambda _img, _b=None: ocr_hits)
+
+        class _FakeDev:
+            def find_xpath(self, path, source=None):
+                if '打工中' in path:
+                    return (880, 2212)
+                return None
+            def find_xpath_bounds(self, path, source=None):
+                return None
+            def find_ui(self, sel):
+                return None
+
+        s = sc.DeviceScenario.__new__(sc.DeviceScenario)
+        s.dev = _FakeDev()
+        s.cfg = None
+        img = np.zeros((2412, 1080, 3), dtype=np.uint8)
+        assert s._classify_busy_screen(img) == ('work', False)
+
+    def test_v2_detect_settlement_distinguishes_employed_from_self_work(self, monkeypatch):
+        """被雇佣自然结束结算页（带「雇主：xxx」）应判为 employed 结算，
+        不误计 hire_friend 也不返回 work 误计自己打工时长。"""
+        import numpy as np
+        from types import SimpleNamespace
+        from src import scenario as sc
+
+        ocr_hits = [
+            ('恭喜完成', 540, 200, 0.99),
+            ('2026 / 12 / 28 10:39', 540, 300, 0.99),
+            ('缝补帆布包', 250, 500, 0.99),
+            ('雇主：杨小喵 >', 400, 900, 0.99),
+            ('主人：喵帕斯～', 400, 960, 0.99),
+            ('本次获得', 540, 1550, 0.99),
+            ('金币 +74', 410, 1830, 0.99),
+            ('再次打工', 800, 2150, 0.99),
+        ]
+        monkeypatch.setattr(sc, 'ocr_screen', lambda _img: ocr_hits)
+        recorded = []
+        monkeypatch.setattr(sc, 'record_session_reward', lambda *a, **kw: recorded.append(a))
+        hired_inc = []
+        monkeypatch.setattr(sc, 'increment_progress', lambda f: hired_inc.append(f) or 1)
+
+        s = sc.DeviceScenario.__new__(sc.DeviceScenario)
+        s.cfg = SimpleNamespace(
+            hire_friend=SimpleNamespace(friend_name='杨小喵'),
+            work=SimpleNamespace(location='云朵梦舍'),
+        )
+        ad_stages = []
+        s.claim_settlement_ad_bonus = lambda stage='': ad_stages.append(stage) or 0
+        img = np.zeros((10, 10, 3), dtype=np.uint8)
+
+        assert s._detect_settlement(img, None) == 'employed'
+        assert hired_inc == [], '被雇佣结算页不能把雇主误计进雇佣好友次数'
+        assert len(recorded) == 1
+        assert ad_stages == ['（被雇佣结算页）']
+
+    def test_work_eta_three_states_and_early_recall_clear(self):
+        """首页底栏 work_eta 必须分清：雇佣打工（含伙伴）、被雇佣（含雇主）、独自打工，
+        且被雇佣提前召回结算后立即清掉倒计时。"""
+        from datetime import datetime, timedelta
+        import dashboard
+
+        until = datetime.now() + timedelta(minutes=20)
+        hhmmss = until.strftime('%H:%M:%S')
+        start = '[01:00:00] 调度引擎: task_queue'
+
+        # 1. 雇佣打工（带伙伴）
+        eta1 = dashboard.work_eta([
+            start,
+            f'[01:01:00] 检测到正在雇佣打工（伙伴 张二狗），预计 1200 秒后结束（{hhmmss} 收尾），先调度其他任务',
+        ])
+        assert eta1 is not None
+        assert eta1['kind'] == '雇佣打工'
+        assert eta1.get('partner') == '张二狗'
+        assert eta1['remaining'] > 0
+
+        # 2. 主动开工的雇佣打工（带伙伴）
+        eta1b = dashboard.work_eta([
+            start,
+            f'[01:01:00] 雇佣打工: 进行中（伙伴 张二狗），预计 1200 秒后结束（{hhmmss} 收尾），先调度其他任务',
+        ])
+        assert eta1b is not None
+        assert eta1b['kind'] == '雇佣打工'
+        assert eta1b.get('partner') == '张二狗'
+
+        # 3. 独自打工（未雇佣）
+        eta2 = dashboard.work_eta([
+            start,
+            f'[01:01:00] 检测到正在独自打工，预计 1200 秒后结束（{hhmmss} 收尾），先调度其他任务',
+        ])
+        assert eta2 is not None
+        assert eta2['kind'] == '独自打工'
+        assert 'partner' not in eta2
+
+        # 4. 被雇佣（带雇主）
+        eta3 = dashboard.work_eta([
+            start,
+            f'[01:01:00] 检测到正在被雇佣（雇主 杨小喵），预计 1200 秒后结束（{hhmmss} 收尾）',
+        ])
+        assert eta3 is not None
+        assert eta3['kind'] == '被雇佣'
+        assert eta3.get('partner') == '杨小喵'
+
+        # 5. 被雇佣提前召回结算完 → 清掉旧倒计时
+        eta3_cleared = dashboard.work_eta([
+            start,
+            f'[01:01:00] 检测到正在被雇佣（雇主 杨小喵），预计 1200 秒后结束（{hhmmss} 收尾）',
+            '[01:05:00] 出门时等完了一次被雇佣，已计入被雇佣次数（1 次）',
+        ])
+        assert eta3_cleared is None
+
+    def test_defer_busy_work_distinguishes_hired_partner_vs_solo(self, monkeypatch):
+        """_defer_busy('work') 靠 XML `content-desc="伙伴 <宠物名>"` 区分雇佣打工与独自打工。"""
+        import xml.etree.ElementTree as ET
+        import numpy as np
+        from src import scenario as sc
+
+        logs = []
+        monkeypatch.setattr(sc, 'log', lambda msg: logs.append(msg))
+
+        class _FakeDev:
+            def __init__(self, xml_str):
+                self._xml = xml_str
+            def hierarchy(self):
+                return ET.fromstring(self._xml)
+
+        img = np.zeros((10, 10, 3), dtype=np.uint8)
+
+        # 有伙伴 → 雇佣打工
+        s1 = sc.DeviceScenario.__new__(sc.DeviceScenario)
+        s1.dev = _FakeDev('<hierarchy><node content-desc="伙伴 张二狗" /></hierarchy>')
+        s1.cfg = None
+        s1.read_remaining_seconds = lambda _img=None: 600
+        s1._encourage_burst = lambda: None
+        assert s1._defer_busy('work', img) is True
+        assert s1.pending['desc'] == '雇佣打工'
+        assert any('检测到正在雇佣打工（伙伴 张二狗）' in m for m in logs)
+
+        # 无伙伴 → 独自打工
+        logs.clear()
+        s2 = sc.DeviceScenario.__new__(sc.DeviceScenario)
+        s2.dev = _FakeDev('<hierarchy><node content-desc="打工中" /></hierarchy>')
+        s2.cfg = None
+        s2.read_remaining_seconds = lambda _img=None: 600
+        s2._encourage_burst = lambda: None
+        assert s2._defer_busy('work', img) is True
+        assert s2.pending['desc'] == '独自打工'
+        assert any('检测到正在独自打工，预计 600 秒后结束' in m for m in logs)

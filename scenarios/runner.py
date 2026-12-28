@@ -1833,7 +1833,7 @@ class TaskQueueRunner(Runner):
         # 启动实测 → _write_queue_status → 本函数，必崩 NameError（2026-09-28 实发）。
         pend = self._main_pending_scen()
         desc = (pend.pending or {}).get('desc', '') if pend is not None else ''
-        by_desc = {'上课': 'school', '打工': 'work',
+        by_desc = {'上课': 'school', '打工': 'work', '独自打工': 'work',
                    '雇佣打工': 'hire_friend', '冒险': 'adventure'}
         if desc in by_desc:
             return by_desc[desc]
@@ -2028,15 +2028,15 @@ class TaskQueueRunner(Runner):
             return False
         kind, settled = hit
         name = names.get(kind, kind)
-        if kind == 'employed':
-            log('启动检查: 宠物被雇佣中，交给被雇佣检查/召回流程处理')
-        elif settled:
+        if settled:
             # 结算页（上次活动已结束未收尾）：按"出门时等完了活动"的口径计数
-            # （与 wait_busy_end → 场景 run() 的计数路径一致）
+            # （与 wait_busy_end → 场景 run() 的计数路径一致；含被雇佣自然结束结算页）
             count_cross(kind)
             if kind == 'school':
                 self._career_check_due = True  # 一节课结算完，职业哨兵检查
             log(f'启动检查: 出门遇到{name}结算页，已收尾并计数')
+        elif kind == 'employed':
+            log('启动检查: 宠物被雇佣中，交给被雇佣检查/召回流程处理')
         elif scen.pending is not None:
             log(f'启动检查: 检测到正在{name}，已登记延时收尾'
                 f'（{scen.pending["until"]:%H:%M:%S} 收尾），先调度其他任务')

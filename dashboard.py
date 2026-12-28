@@ -658,17 +658,30 @@ def work_eta(lines: list[str]):
     **只看本次调度器启动之后的登记**（见 lines_since_runner_start）：重启后上一轮的
     登记已经作废，继续展示会让用户以为宠物还在上课/打工。
     """
+    scoped = lines_since_runner_start(lines)[-400:]
     m = None
-    for ln in lines_since_runner_start(lines)[-400:]:
-        mm = re.search(r'(?:([^\[\]:：]{1,8})[:：]\s*进行中|检测到正在([^，,]{1,10}))'
-                       r'，预计 (\d+) 秒后结束'
-                       r'（(\d{2}):(\d{2}):(\d{2}) 收尾）', ln)
+    last_idx = -1
+    for idx, ln in enumerate(scoped):
+        mm = re.search(
+            r'(?:([^\[\]:：（(]{1,8})[:：]\s*进行中|检测到正在([^，,（(]{1,10}))'
+            r'(?:（(?:伙伴|雇主)\s*([^）]{1,20})）)?'
+            r'，预计 (\d+) 秒后结束'
+            r'（(\d{2}):(\d{2}):(\d{2}) 收尾）',
+            ln,
+        )
         if mm:
             m = mm
+            last_idx = idx
     if not m:
         return None
     kind = (m.group(1) or m.group(2)).strip()
-    hh, mi, ss = m.group(4), m.group(5), m.group(6)
+    partner = (m.group(3) or '').strip()
+    # 被雇佣如果提前召回结算完，或后续启动实测确认空闲，不再继续展示旧的倒计时
+    if kind == '被雇佣' and last_idx >= 0:
+        for tail_ln in scoped[last_idx + 1:]:
+            if '已计入被雇佣次数' in tail_ln or '当前没有进行中的活动' in tail_ln:
+                return None
+    hh, mi, ss = m.group(5), m.group(6), m.group(7)
     now = datetime.now()
     target = now.replace(hour=int(hh), minute=int(mi), second=int(ss), microsecond=0)
     # 跨天兜底：日志里的收尾时间可能是**次日凌晨**（如 23:39 记录、00:24 收尾），
@@ -679,9 +692,12 @@ def work_eta(lines: list[str]):
     rem = int((target - now).total_seconds())
     if rem < -600:
         return None
-    return {'eta_clock': f'{hh}:{mi}:{ss}',
-            'remaining': max(0, rem),
-            'kind': kind}
+    out = {'eta_clock': f'{hh}:{mi}:{ss}',
+           'remaining': max(0, rem),
+           'kind': kind}
+    if partner:
+        out['partner'] = partner
+    return out
 
 
 # 游戏机制：学习+打工合计时长的收益效率档（与 scenarios/runner.py 的
