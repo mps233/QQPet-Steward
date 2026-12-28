@@ -88,7 +88,19 @@ export function Deck({
           : null
 
   const icon = iconUrl(running && !qStarting && stateKey ? (ICON[stateKey] ?? ICON_IDLE) : ICON_IDLE)
-  const state = !running ? '未托管' : qStarting ? '启动中' : stateKey ? `${stateKey}中` : '等待中'
+  const isSelfWork =
+    stateKey === '打工' ||
+    stateKey === '独自打工' ||
+    stateKey === '雇佣打工'
+  const state = !running
+    ? '未托管'
+    : qStarting
+      ? '启动中'
+      : isSelfWork
+        ? '打工中'
+        : stateKey
+          ? `${stateKey}中`
+          : '等待中'
   // 日志最后一行（去掉时间戳前缀）：说明"此刻到底在做什么"，比一句"等待下一项"有用
   const lastLine = (data.last_line || '').replace(/^\[[\d:]+\]\s*/, '').slice(0, 60)
   // 等待时的**具体原因**（后端 queue.next_reason，如"雇佣好友：想雇的「墨瞳」正打工中
