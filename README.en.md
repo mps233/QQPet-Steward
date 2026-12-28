@@ -29,9 +29,9 @@ It runs on a computer next to the phone. The macOS and Windows builds are native
 
 The dashboard in the current build; the interface is Chinese-only.
 
-<img src="docs/screens/overview-adventure.png" alt="Left: overview page; right: adventure log page" width="100%">
+<img src="docs/screens/overview-adventure.png" alt="Left: overview page; right: adventure journal page" width="100%">
 
-*Left: Overview — profile card, today's stats, task list and run controls. Right: Adventure log — totals, earnings chart and per-run history.*
+*Left: Overview — profile card, today's stats, task list and run controls. Right: Adventure journal — earnings chart, jelly stat badges, and built-in adventure settings tab.*
 
 <img src="docs/screens/school-work.png" alt="Left: study settings page; right: work settings page" width="100%">
 
@@ -47,18 +47,18 @@ The dashboard in the current build; the interface is Chinese-only.
 
 ## Features
 
-- **Study and work** — enrolls in school courses and takes jobs at eight locations, with short/long course tiers and 10-minute, 45-minute and 2-hour jobs. Daily study and work hours are tracked against quotas, and each activity stops at its configured limit.
-- **Friend hire** — when a friend is configured, work starts by hiring that friend first; the per-friend daily hire cap is tracked locally.
-- **Adventure** — runs adventures back to back in the configured type and records every run's rewards; with `adventure.skip_bad_weather` enabled, it recalls the pet when the weather turns bad.
-- **Care** — feeds and washes the pet when energy or cleanliness falls below the thresholds; when enabled, friend care runs as part of the same task.
+- **Study and work** — supports the updated Pet Academy (stage-aware short/long tiers plus hidden-career course strategy: max-reward or completion-first) and Career Town (smart card selection by coins/min, points/min, or max single payout, fixed 10m / 45m / 2h / 4h durations, free/ticket refresh for orange/red jobs, study/work items, Morning Hourglass acceleration, and ad bonus collection). Daily hours are tracked against quotas and stop at each configured limit.
+- **Friend hire and employed mode** — prioritizes a configured friend, skips friends who are already tired for the day, and tracks per-friend daily caps locally; supports auto-managed employed sessions (no revenue split in the newer game), ad reward claiming on recall settlement, and a three-state home deck distinguishing hired work, solo work, and being employed.
+- **Adventure** — runs adventures back to back in the configured type (Nearby Walk / Faraway) and records every run's coin and attribute rewards; with `adventure.skip_bad_weather` enabled, it recalls the pet when the weather turns bad.
+- **Care** — feeds and washes the pet on demand when energy or cleanliness falls below the thresholds; when enabled, friend care runs as part of the same task.
 - **Friend interactions** — daily visits, PK with optional target rules, and care visits to specific friends.
 - **Petting** — visits friends with an active spark, holds and strokes their pet for coin easter eggs, and stops at the first friend without a spark.
-- **Employed checks** — during a configured time window, goes out to check whether the pet has been hired and recalls it according to the chosen policy.
-- **Gift bags** — scans the pet's own bag and friends' bags, and claims the bags that are ready.
-- **Daily gifts** — claims the free gift in the wardrobe's Items tab every day and watches the ad for the bonus gift.
+- **Gift bags** — cross-background day/night detection for ripe gift bags at home and friends' homes, with optional post-claim sharing to a chosen recipient for double coins.
+- **Daily gifts** — claims the free and ad gifts in the wardrobe's Items tab every day, plus optional daily sharing for bonus coins.
+- **Anti-risk and pacing** — supports scheduled Quiet Hours with start/end jitter, randomized task interval ranges, on-demand care, and automatic detection of suspected-plugin restriction popups (immediately alerts with a screenshot and halts the scheduler).
 - **Task-queue scheduling** — every task has its own switch, order, interval or daily time window, and failure backoff. Long activities are deferred: the scheduler records the remaining time, returns to the home screen, and runs other work until the activity finishes.
 - **Self-healing and reporting** — a failed step re-enters the scene and retries; if it still fails, the scheduler recovers according to `recover.method` (restart the game, or reboot the device/emulator) and retries once more. A main task that still fails sends an alert with a phone screenshot and stops the scheduler; side tasks back off and retry instead.
-- **Dashboard and remote control** — a seven-page web dashboard, Telegram control, desktop notifications, Feishu, Telegram and OnePush channels, plus a daily study/work report and an adventure report.
+- **Dashboard and remote control** — a nine-page web dashboard (Overview, Adventure Journal, Study Settings, Work Settings, Career Tree, Logs & Earnings, Notifications, Settings, and Live view, with static and animated room themes), Telegram control, desktop notifications, Feishu, Telegram and OnePush channels, plus daily study/work and adventure reports.
 
 ## Installation
 
@@ -72,7 +72,7 @@ The dashboard in the current build; the interface is Chinese-only.
 
 **macOS:** download the latest DMG or ZIP from [Releases](https://github.com/mps233/QQPet-Steward/releases/latest). The build is for Apple Silicon and requires macOS 26 or later.
 
-**Windows:** build the x64 setup executable with `desktop/windows/build_native.py`; the current release does not include a Windows installer. The setup installs per user and installs Microsoft WebView2 if it is missing.
+**Windows:** download the latest x64 installer (`*-setup.exe`) or portable archive (`*-native.zip`) from [Releases](https://github.com/mps233/QQPet-Steward/releases/latest), or build it yourself with `desktop/windows/build_native.py`. The setup installs per user, installs Microsoft WebView2 if missing, and stays in the system tray when closed.
 
 The macOS build is ad-hoc signed and not notarized; the Windows build has no Authenticode signature. Both may trigger a system security prompt on first launch. SHA-256 checksums are published with each release.
 
@@ -119,7 +119,7 @@ The macOS app is written to `desktop/macos/target/release/bundle/macos/QQPet-Ste
 4. For source installs, the dashboard listens on port 8787. The first visit asks for the access code stored in `runs/dashboard_access.token`.
 5. To debug the scheduler in a terminal, run `./run.sh` (Ctrl+C stops it). Do not run it at the same time as the dashboard's Start button.
 
-The dashboard has seven pages: Overview, Adventure, Career, Logs, Notifications, Settings and Live. See the Screenshots section above.
+The dashboard has nine pages: Overview, Adventure Journal (records & settings), Study Settings, Work Settings, Career Tree, Logs & Earnings, Notifications, Settings, and Live view. See the Screenshots section above.
 
 Telegram: configure a bot token and the allowed chats under **Settings → TG bot**. The bot answers `/help`, `/status`, `/get`, `/set`, `/attrs`, `/log`, `/run`, `/halt`, `/pause` and `/resume`; messages from chats outside the allowlist are ignored.
 
@@ -131,12 +131,15 @@ Settings can be changed in the dashboard (recommended) or in `config.yaml`. Chan
 | --- | --- |
 | `adb.path` / `adb.device_serial` | adb binary and device serial |
 | `control.method` | input method: `injectInputEvent` (default on phones) or `minitouch` (faster on emulators) |
-| `school.attribute` / `school.duration` / `school.times_per_day` | course attribute / short or long course tier / daily course limit (0 = unlimited) |
-| `work.location` / `work.duration` | job location (eight options) / 10 minutes, 45 minutes or 2 hours |
+| `school.attribute` / `school.duration` / `school.strategy` / `school.times_per_day` | course attribute / short or long tier / course strategy (reward or completion priority) / daily cap (0 = unlimited) |
+| `work.location` / `work.duration` / `work.refresh_mode` | job location / smart strategy or fixed 10m, 45m, 2h, 4h duration / card refresh policy |
 | `work.hire_name` / `work.hire_wait` / `work.hire_daily_hours` | friend to hire first / wait when busy / daily cap per friend |
+| `items.*` | daily study/work item limits and Morning Hourglass auto-boost threshold |
 | `schedule.study_quota_hours` / `work_quota_hours` | daily study and work quotas |
 | `schedule.daily_hour_limit` / `work_stop_hours` / `coin_threshold` | study stop point, combined stop point, coin threshold |
-| `adventure.*` / `employed.*` | adventure count, time window and type; employed-check window and recall policy |
+| `schedule.quiet_*` / `schedule.task_jitter_max` | Quiet Hours window, start/end jitter, and randomized task delay |
+| `adventure.*` / `employed.*` | adventure count, batch size, window and type; employed check and auto-management policy |
+| `gift_bag.*` / `daily_share.*` | gift-bag scan interval and double-coin share; daily share for coins and target recipient |
 | `visit.*` / `touch.*` / `pk.*` | visit count and schedule; petting seconds per spark friend; PK count and filters |
 | `care.*` / `friend_care.*` | care thresholds and method; friend-care target and interval |
 | `tasks.failure_interval` / `recover.method` | retry backoff for failed tasks / recovery method |
@@ -147,7 +150,7 @@ The packaged apps keep configuration and progress in `~/Library/Application Supp
 Two game mechanics are worth knowing before changing the defaults:
 
 - **Care medals require manual care.** One-click care does not count toward medal progress. To earn medals, set `care.method` and `friend_care.method` to `ocr检测`, which feeds and washes one step at a time.
-- **Study and work have fatigue tiers.** After 8 combined hours the game reduces rewards to 25%; after 12 hours, to 10%. Settings exposes one combined stop point that stops both activities and switches to adventures; the separate study and work stop points can be set in `config.yaml`.
+- **Study and work have fatigue tiers.** After 8 combined hours the game reduces rewards to 25%; after 12 hours, to 10% (time sped up with Morning Hourglass does not count toward the 8-hour fatigue cap). Settings exposes one combined stop point that stops both activities and switches to adventures; the separate study and work stop points can be set in `config.yaml`.
 
 ## Project structure
 
@@ -163,7 +166,7 @@ tests/       unit tests
 
 ## Releases and updates
 
-Builds are published on the [Releases page](https://github.com/mps233/QQPet-Steward/releases). The macOS app checks GitHub Releases on its own: an available update downloads on click, stops the scheduler, installs, restarts, and resumes the previous scheduling state. Windows builds are not yet part of the update manifest, so install a new Windows build manually.
+Builds are published on the [Releases page](https://github.com/mps233/QQPet-Steward/releases). Both macOS and Windows desktop apps check GitHub Releases via `latest.json`: an available update downloads on click, stops the scheduler, installs, restarts, and resumes the previous scheduling state.
 
 ## Acknowledgements
 
