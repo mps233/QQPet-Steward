@@ -1525,6 +1525,10 @@ def sleep_interruptible(seconds: float, chunk: float = 1.0) -> None:
 # 护理/好友护理等一轮可跑 30~40s，若在收尾点前开跑会把 finish_pending 挤后几十秒
 # （冒险短任务实测收尾偏晚 ~30s 就是这个原因），到点前先让出、睡到收尾点先收尾
 PENDING_FINISH_HORIZON = 15
+# 高优先级长主任务（打工/学习）处于短冷却或短延后（<= 此阈值）时，不让排后面的
+# 主任务趁机插队抢占 45 分钟～数小时槽位；长退避（failure_interval=1800s）或
+# 长时间等待（如好友忙 40 分钟、被雇佣 1 小时）不拦，允许按优先级顺延
+MAIN_COOLDOWN_HOLD_MAX_SECONDS = 600
 
 _COINS_UNSET = object()  # 本轮循环还没读过金币
 
@@ -1538,6 +1542,7 @@ class _QueueTask:
         self.cfg = TaskItemConfig()
         self.next_at = datetime.min  # 间隔/退避的最早可执行时间
         self.dead = False            # run() 返回 False（当天上限等），当天不再可用
+        self.failed_backoff = False  # True = 当前 next_at 来自失败退避（非成功冷却/主动延后）
         self.window: datetime | None = None  # daily trigger：当前服务的每日时间点
         # 场景主动延后的原因（TaskDeferred.reason，如"想雇的「墨瞳」正打工中"）：
         # 队列状态把它当"为什么在等"显示给仪表盘，执行成功/失败后清空
@@ -1611,10 +1616,14 @@ class TaskQueueRunner(Runner):
         self._main_order: list[str] = list(MAIN_TASK_KEYS)
         self._current_task: str | None = None  # 正在执行的任务名（队列状态展示用）
         # 场景让路时登记的**优先任务**（TaskDeferred.prefer，如"去冒险"）：
-        # 下一轮 _main_choice 会用掉它（当下不可执行则忽略并记日志），
+        # 在 _prefer_until 到期或发起让路的源任务（_prefer_source）重新执行前持续有效
+        # （当下不可执行则清理并记日志，退回正常顺序）；
         # _prefer_note 是随之带给仪表盘的一句话说明（"为什么在做那件事"）。
         self._prefer_task = ''
         self._prefer_note = ''
+        self._prefer_until: datetime | None = None
+        self._prefer_source = ''
+        self._prefer_logged = False
         self._active_note = ''   # 正在执行那个优先任务期间挂出去的说明（队列状态 note）
         self._sched_day: date | None = None  # 调度日期：跨天时清除任务"当天不可继续"标记
         self._startup_probe_done = False  # 启动实测（出门确认有无进行中活动）只做一次
@@ -1800,6 +1809,7 @@ class TaskQueueRunner(Runner):
                 # 新每日时间点：打开执行窗口，清除当天不可继续标记
                 task.window = latest
                 task.dead = False
+                task.failed_backoff = False
                 task.next_at = datetime.min
                 log(f'{task.name}: 到达每日时间点 {latest:%H:%M}，打开执行窗口')
         if task.dead:
@@ -1890,8 +1900,69 @@ class TaskQueueRunner(Runner):
                 or self._quota_over(work_s, self.work_quota_hours)
                 or self._work_over(study_s, work_s))
 
+    def _clear_prefer(self) -> None:
+        """清除场景让路期间登记的优先任务状态。"""
+        self._prefer_task = ''
+        self._prefer_note = ''
+        self._prefer_until = None
+        self._prefer_source = ''
+        self._prefer_logged = False
+
+    def _is_short_cooldown(self, task: _QueueTask, now: datetime) -> bool:
+        """任务是否仅处于短暂成功冷却 / 短延后（非禁用、非当天结束、非失败退避、
+        在允许时间窗与每日窗口内、且距 next_at 不超过 MAIN_COOLDOWN_HOLD_MAX_SECONDS）。"""
+        cfg = task.cfg
+        if not cfg.enabled or task.dead or getattr(task, 'failed_backoff', False):
+            return False
+        try:
+            start, end = _parse_range(cfg.enabled_time_range, 'enabled_time_range')
+        except ValueError:
+            return False
+        if not _in_clock_range(now.time(), start, end):
+            return False
+        if cfg.trigger == 'daily' and self._latest_daily_time(cfg.daily_times, now) is None:
+            return False
+        remain = (task.next_at - now).total_seconds()
+        return 0 < remain <= MAIN_COOLDOWN_HOLD_MAX_SECONDS
+
+    def _should_hold_for_higher_main(self, key: str, task: _QueueTask,
+                                     tasks: dict, ctx: dict, now: datetime) -> bool:
+        """高优先级主任务（打工/学习）仅处于短暂冷却/短延后且今天仍有配额时返回 True，
+        让本轮先等它冷却结束，避免排后面的长任务（如 45 分钟学习）趁 60 秒冷却插队。"""
+        if key not in ('work', 'school'):
+            return False
+        if not self._is_short_cooldown(task, now):
+            return False
+        study_s, work_s = self._ctx_durations(ctx)
+        if self._fatigue_skip(study_s, work_s):
+            return False
+        if key == 'work':
+            return (not self._quota_over(work_s, self.work_quota_hours)
+                    and not self._work_over(study_s, work_s))
+        # key == 'school'
+        if (self._quota_over(study_s, self.study_quota_hours)
+                or self._duration_over(study_s, work_s)):
+            return False
+        coins = ctx.get('coins', _COINS_UNSET)
+        if coins is not _COINS_UNSET and (coins is None or coins < self.threshold):
+            return self._work_blocked(tasks, study_s, work_s)
+        return True
+
     def _main_choice(self, tasks: dict, ctx: dict) -> str | None:
         """主任务组（冒险/学习/打工/雇佣好友，互斥不能同时做）本轮该执行哪个。
+
+        同一轮 _run_first_due 扫描会按 tasks.order 对每个主任务依次查询本方法；
+        结果缓存在 ctx['_main_choice'] 里，保证每轮只计算一次（既避免重复 OCR，
+        也避免第一次查询清掉 _prefer_task 导致后续同轮查询选错任务）。
+        """
+        if '_main_choice' in ctx:
+            return ctx['_main_choice']
+        choice = self._select_main_choice(tasks, ctx)
+        ctx['_main_choice'] = choice
+        return choice
+
+    def _select_main_choice(self, tasks: dict, ctx: dict) -> str | None:
+        """_main_choice 的实际决策主体（每轮最多调用一次）。
 
         组内有 pending（进行中活动延时收尾）时：未到收尾时间返回 None（本轮不调度
         主任务，先去跑支线）；到点调 finish_pending() 收尾计数，还没结束（已重估
@@ -1912,28 +1983,41 @@ class TaskQueueRunner(Runner):
         if self.employed_window_active():
             return None  # 被雇佣时间段内主任务不触发
         now = datetime.now()
-        # 场景让路时登记的优先任务（如"雇好友的人正忙 → 先去冒险"）：
-        # 用一次就清；**要求它当下真的可执行**（冒险有 daily 时间窗与当天次数限制），
-        # 不可执行就记日志说明并退回正常顺序——不然"一定去冒险"会变成死等到窗口打开。
+        # 场景让路时登记的优先任务（如"雇好友的人正忙 / 雇佣 CD 中 → 先去冒险"）：
+        # 在 _prefer_until 到期前持续生效（直到发起让路的任务到点复测），不能在
+        # 扫描到同组其他任务（如 order 中排在 adventure 前面的 school）时被误清掉；
+        # 若它当下确实不可执行（当天次数满 / 未到每日窗口 / 禁用），则清理并退回正常顺序。
         if self._prefer_task:
-            prefer = self._prefer_task
-            self._prefer_task = ''
-            pt = tasks.get(prefer)
-            if pt is not None and self._eligible(pt, now):
-                if prefer == 'adventure' and self.adventure_due():
-                    self._active_note = self._prefer_note          # 给仪表盘显示
-                    self._prefer_note = ''
-                    log('让路期间优先冒险（配置：等他空闲时去冒险）')
-                    return prefer
-                log(f'想让路优先执行{TASK_NAMES.get(prefer, prefer)}，但它现在不可执行'
-                    f'（冒险有每日时间窗与次数限制），按正常顺序调度')
-            self._prefer_note = ''
+            prefer_until = getattr(self, '_prefer_until', None)
+            if prefer_until is not None and now >= prefer_until:
+                self._clear_prefer()
+            else:
+                prefer = self._prefer_task
+                pt = tasks.get(prefer)
+                if prefer == 'adventure':
+                    if pt is not None and self._eligible(pt, now) and self.adventure_due():
+                        self._active_note = self._prefer_note          # 给仪表盘显示
+                        if not getattr(self, '_prefer_logged', False):
+                            self._prefer_logged = True
+                            log('让路期间优先冒险（配置：等他空闲时去冒险）')
+                        return prefer
+                    # 冒险若仅处于短暂成功冷却（未满今日配额且让路期未到期），
+                    # 先等冒险冷却结束，不让排后面的学习趁机插队 45 分钟
+                    if (pt is not None and prefer_until is not None
+                            and not self._task_done_today(prefer, tasks)
+                            and self._is_short_cooldown(pt, now)):
+                        return None
+                    log(f'想让路优先执行{TASK_NAMES.get(prefer, prefer)}，但它现在不可执行'
+                        f'（冒险有每日时间窗与次数限制），按正常顺序调度')
+                self._clear_prefer()
         for key in self._main_order:
             task = tasks.get(key)
-            # 跳过不可执行的任务（不在 order / 当天不可继续 / 退避未到点）：
-            # 否则幻影命中（如雇佣好友 CD 复测退避 60 秒，但 hire_friend_due 的
-            # 调度间隔只有几秒）会把排它后面的主任务（冒险/打工）全部卡住
+            # 跳过不可执行的任务（不在 order / 当天不可继续 / 退避未到点）；
+            # 但对排在前面的打工/学习：若仅处于短暂成功冷却或短延后（<= 10 分钟）
+            # 且今天配额未满，先等它冷却结束，不让排后面的长任务趁机插队抢占槽位。
             if task is None or not self._eligible(task, now):
+                if task is not None and self._should_hold_for_higher_main(key, task, tasks, ctx, now):
+                    return None
                 continue
             if key == 'adventure':
                 if self.adventure_due():
@@ -2305,6 +2389,12 @@ class TaskQueueRunner(Runner):
             # 调度间隔从实际执行起算（不在 hire_friend_due 判定里记：_main_choice
             # 每轮会被同组任务的扫描重复评估，查询副作用会把雇佣好友卡死）
             self.hire_friend.last_hire_at = datetime.now()
+        # 发起让路的源任务重新开跑时，清掉上一轮的优先任务登记（若再次让路会在下方重新登记）；
+        # 无截止时间的一次性 prefer 在被选中执行时清掉
+        if (getattr(self, '_prefer_source', '') == task.key
+                or (getattr(self, '_prefer_task', '') == task.key
+                    and getattr(self, '_prefer_until', None) is None)):
+            self._clear_prefer()
         try:
             produced = self.run_one(scen, task.name, fatal=task.key in ('school', 'work'))
         except PKDeferred:
@@ -2318,13 +2408,17 @@ class TaskQueueRunner(Runner):
             # 否则界面只能说一句笼统的"等待下一项任务"。
             task.next_at = d.until
             task.defer_reason = d.reason
+            task.failed_backoff = False
             prefer = getattr(d, 'prefer', '')
             if prefer:
                 # 场景要求"让路期间优先去做某事"（如"去冒险"这个选项）：登记下来，
-                # 下一轮 _main_choice 会把它插到主任务组最前面；它当下不可执行
-                # （冒险有时间窗/次数限制）时忽略并记日志，退回正常顺序。
+                # 在 d.until 到期前（或本任务重新执行前）由 _main_choice 插到主任务组最前面；
+                # 它当下不可执行（冒险有时间窗/次数限制）时忽略并记日志，退回正常顺序。
                 self._prefer_task = prefer
                 self._prefer_note = getattr(d, 'note', '')
+                self._prefer_until = d.until
+                self._prefer_source = task.key
+                self._prefer_logged = False
                 log(f'{task.name}: 已登记让路期间优先执行 '
                     f'{TASK_NAMES.get(prefer, prefer)}（{self._prefer_note or "无说明"}）')
             log(f'{task.name}: {d}，先执行其他任务')
@@ -2338,6 +2432,7 @@ class TaskQueueRunner(Runner):
             return
         if produced:
             task.defer_reason = ''  # 跑成功了，延后原因作废
+            task.failed_backoff = False
             if getattr(scen, 'pending', None) is not None:
                 # 延时收尾（pending）的任务节奏由 pending.until 控制：next_at 立即到期，
                 # 结算完成的同一轮调度就能接力下一个主任务；若按 success_interval
@@ -2411,6 +2506,7 @@ class TaskQueueRunner(Runner):
         at = now + timedelta(seconds=task.cfg.failure_interval)
         task.next_at = at
         task.defer_reason = ''  # 这次不是"主动延后"，等待原因改由退避文案表达
+        task.failed_backoff = True
         log(f'{reason}，延后到 {at:%H:%M} 重试，先执行其他任务')
 
     def _back_to_main(self, stage: str) -> None:
