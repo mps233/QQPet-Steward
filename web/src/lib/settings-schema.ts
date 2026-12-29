@@ -37,8 +37,8 @@ export interface FieldDef {
 export interface SectionDef {
   title: string
   fields: FieldDef[]
-  /** 只读的附加块：收益档说明表 / TG 运行状态 */
-  extra?: 'efficiency' | 'tgbot-status'
+  /** 附加块：收益档说明表 / TG 运行状态 / 无线固定端口 */
+  extra?: 'efficiency' | 'tgbot-status' | 'adb-wireless'
   /** 卡片底部的两列小字说明 */
   notes?: { t: string; b: string }[]
 }
@@ -239,7 +239,9 @@ export const GROUPS: Record<string, GroupDef> = {
           { key: 'adb_path', label: 'adb 路径', kind: 'text', placeholder: '留空自动探测', tip: '改完需重启调度器才生效' },
           { key: 'adb_serial', label: '设备序列号', kind: 'text', placeholder: 'adb devices 查看' },
         ],
+        extra: 'adb-wireless',
         notes: [
+          { t: '断网自愈', b: '无线调试端口变更时，程序会自动通过 mDNS 查找同一台手机的新端口并重连；点上方「固定 5555 端口」后切 Wi-Fi 也不会换端口。' },
           { t: '生效', b: 'adb 路径与序列号属于连接层，改完需要重启调度器；其它设置下一轮调度自动生效。' },
         ],
       },

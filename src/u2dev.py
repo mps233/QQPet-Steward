@@ -44,9 +44,9 @@ CLICK_PRESS_SECONDS = 0.05
 # 连接类异常会先重连一次（u2.connect() 会自动重新拉起 u2.jar），不再直接升级到
 # 整机重启。重连冷却（秒）：设备真离线时避免连续操作里反复重连刷屏。
 RECONNECT_COOLDOWN = 5.0
-# 远程模拟器重启后 adb 会抖动几秒~几十秒（设备短暂 not found）：重连前先等它回线，
-# 避免"device not found"被上层误判成需要再整机重启
-DEVICE_ONLINE_WAIT = 45.0
+# 远程模拟器重启或无线真机 Wi-Fi 闪断/切换后 adb 会掉线几秒~一分钟：
+# 重连前先等它回线（期间自动走 mDNS 追新端口），避免直接误判成设备彻底离线
+DEVICE_ONLINE_WAIT = 90.0
 # minitouch 会话断开后的重建冷却（秒）：socket 断了别在每次事件里反复重建
 MINITOUCH_RECONNECT_COOLDOWN = 5.0
 
@@ -154,11 +154,27 @@ def _u2_retry(fn):
     return wrapper
 
 
+def _persist_wireless_serial(old: str, new: str) -> None:
+    """无线调试端口经 mDNS 自动切换后，若 config.yaml 仍写着旧地址，顺手写回新地址。"""
+    if not old or not new or old == new:
+        return
+    try:
+        from .settings import load_raw, save_raw, set_value
+        raw = load_raw()
+        current = str((raw.get('adb') or {}).get('device_serial') or '').strip()
+        if current == old:
+            set_value(raw, 'adb.device_serial', new)
+            save_raw(raw)
+            log(f'已同步更新 config.yaml 的 adb.device_serial: {old} -> {new}')
+    except Exception as e:  # noqa: BLE001 - 写配置失败不阻塞当前运行
+        log(f'自动写回新无线地址到 config.yaml 失败（已忽略）: {e}')
+
+
 class U2Device:
     """各场景共享的 u2 连接，同时保留 adb Device 做连接管理/属性读取。"""
 
     def __init__(self, adb_path: str, serial: str = ""):
-        self.adb = Device(adb_path, serial)
+        self.adb = Device(adb_path, serial, on_serial_changed=_persist_wireless_serial)
         # 启动时也走带等待的自愈路径 _wait_device_online()：无线 adb（host:port）会周期性
         # 抖动掉线几秒~几十秒，原先直接 ensure_connected() 是一次性判定，设备恰好在那一瞬
         # 不在线就当场抛 AdbError 退出——用户点"开始"只能干等，且退出后无人再重试
@@ -244,28 +260,27 @@ class U2Device:
         return 'not found' in msg and ('device' in msg or 'adb' in msg)
 
     def _wait_device_online(self) -> str:
-        """等 adb 设备回线（远程模拟器重启后 adb 会抖动几秒~几十秒）。
+        """等 adb 设备回线（远程模拟器抖动，或无线真机断网/切 Wi-Fi 后端口变化）。
 
-        ensure_connected 失败时，远程串口（host:port，MuMu/雷电等）先 adb connect +
-        轮询等它回来，避免"device not found"被上层误判成需要整机重启；USB 真机
-        掉线不等待，直接抛给上层走恢复链路。
+        ensure_connected 失败时，远程串口（host:port）在等待期内反复调用
+        ensure_connected()（内置 adb connect + server 自愈 + mDNS 自动追新端口），
+        避免旧端口失效后只能干等或误判成整机故障；USB 真机掉线不等待，直接抛给上层。
         """
         try:
             return self.adb.ensure_connected()
         except Exception:
             if ':' not in self.adb.serial:
                 raise
-        log(f'设备 {self.adb.serial} 未就绪，等待回线（最多 {DEVICE_ONLINE_WAIT:.0f} 秒）...')
+        log(f'设备 {self.adb.serial} 未就绪，等待回线或发现新无线端口（最多 {DEVICE_ONLINE_WAIT:.0f} 秒）...')
         deadline = time.monotonic() + DEVICE_ONLINE_WAIT
         while time.monotonic() < deadline:
-            try:
-                self.adb.connect_remote()
-                if self.adb.serial in self.adb.online_devices():
-                    log(f'设备 {self.adb.serial} 已回线，继续重连 u2')
-                    return self.adb.serial
-            except Exception:  # noqa: BLE001 - 抖动期间 connect/devices 失败很正常
-                pass
             time.sleep(2)
+            try:
+                resolved = self.adb.ensure_connected()
+                log(f'设备 {resolved} 已回线，继续重连 u2')
+                return resolved
+            except Exception:  # noqa: BLE001 - 抖动/切网期间 connect/mdns 失败很正常
+                pass
         # 超时仍未回线：抛原始 ensure_connected 的 AdbError
         return self.adb.ensure_connected()
 

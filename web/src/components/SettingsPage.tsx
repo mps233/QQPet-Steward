@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import {
   changeAccessKey,
   createPairingTicket,
+  enableAdbTcpip,
   fetchDevices,
   revokeDevice,
   type AccessInfo,
@@ -396,6 +397,57 @@ function Field({ f, editable, friends, onSave, on, onToggle, pending }: {
         </div>
       ) : null}
       {f.tip ? <p className="set-hint">{f.tip}</p> : null}
+    </div>
+  )
+}
+
+/** 无线调试一键固定 5555 端口：避免断网/切换 Wi-Fi 后系统随机换端口或关闭无线调试。 */
+function AdbWirelessCard({ editable }: { editable: Record<string, unknown> }) {
+  const serial = strOf(editable, 'adb_serial').trim()
+  const isFixed5555 = serial.endsWith(':5555') && !serial.startsWith('127.')
+  const [busy, setBusy] = useState(false)
+  const [msg, setMsg] = useState('')
+  const [isErr, setIsErr] = useState(false)
+
+  const handlePin = async () => {
+    if (busy) return
+    setBusy(true)
+    setMsg('')
+    setIsErr(false)
+    try {
+      const r = await enableAdbTcpip(serial, 5555)
+      setIsErr(!r.ok)
+      setMsg(r.msg || (r.ok ? '已固定为 5555 端口' : '固定失败'))
+    } catch (e) {
+      setIsErr(true)
+      setMsg(String(e instanceof Error ? e.message : e))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <div className="set-field">
+      <div className="set-field-head">
+        <span className="set-label">无线端口防掉线</span>
+        {isFixed5555 ? <span className="set-chip ok">已固定 5555</span> : null}
+      </div>
+      <p className="set-hint">
+        当前通过无线调试或 USB 连上手机后，点下方按钮切换到固定 5555 端口（无需数据线），断网或切 Wi-Fi 后端口不再变化（手机重启后需重新点一次）。
+      </p>
+      <button
+        className="set-primary"
+        type="button"
+        disabled={busy}
+        onClick={() => void handlePin()}
+      >
+        {busy ? '正在切换到 5555…' : isFixed5555 ? '重新固定 5555 端口' : '一键固定 5555 端口'}
+      </button>
+      {msg ? (
+        <p className={'set-msg' + (isErr ? ' err' : '')} role={isErr ? 'alert' : 'status'} aria-live="polite">
+          {msg}
+        </p>
+      ) : null}
     </div>
   )
 }
@@ -909,6 +961,7 @@ export function SettingsPage({
                   ))}
                   {sec.extra === 'efficiency' ? <EfficiencyTable editable={editable} /> : null}
                   {sec.extra === 'tgbot-status' ? <TgbotStatus editable={editable} /> : null}
+                  {sec.extra === 'adb-wireless' ? <AdbWirelessCard editable={editable} /> : null}
                   {sec.notes?.map((n) => (
                     <div className="set-note" key={n.t}>
                       <b>{n.t}</b>

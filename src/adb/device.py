@@ -11,6 +11,7 @@ import subprocess
 import sys
 import time
 from dataclasses import dataclass
+from typing import Callable
 
 from ..progress import log
 
@@ -94,10 +95,75 @@ def _split_serial(serial: str) -> tuple[str, int] | None:
         return None
 
 
+@dataclass(frozen=True)
+class MdnsService:
+    """`adb mdns services` 发现的一条无线调试广播记录。"""
+    instance: str
+    service_type: str
+    address: str
+    host: str
+    port: int
+
+
+def _is_lan_host(host: str) -> bool:
+    """判断 host 是否是局域网设备地址（排除本机回环模拟器 127.0.0.1 / localhost）。"""
+    h = (host or "").strip().lower()
+    if not h or h in ("localhost", "0.0.0.0", "::1", "[::1]"):
+        return False
+    return not h.startswith("127.")
+
+
+def parse_mdns_services(output: str) -> list[MdnsService]:
+    """解析 `adb mdns services` 输出，仅保留 `_adb-tls-connect` 连接服务（跳过配对服务）。"""
+    services: list[MdnsService] = []
+    for raw in (output or "").splitlines():
+        line = raw.strip()
+        if not line or line.startswith(("*", "List of ")):
+            continue
+        parts = line.split()
+        if len(parts) < 3:
+            continue
+        instance, svc_type, address = parts[0], parts[1], parts[2]
+        if "_adb-tls-connect" not in svc_type:
+            continue
+        parsed = _split_serial(address)
+        if parsed is None:
+            continue
+        host, port = parsed
+        services.append(MdnsService(
+            instance=instance,
+            service_type=svc_type,
+            address=address,
+            host=host,
+            port=port,
+        ))
+    return services
+
+
+def _extract_ipv4(text: str) -> str:
+    """从 `ip -f inet addr show wlan0` 或 `ip route` 输出提取局域网 IPv4。"""
+    for pat in (
+        r"\binet\s+(\d+\.\d+\.\d+\.\d+)/",
+        r"\bsrc\s+(\d+\.\d+\.\d+\.\d+)\b",
+    ):
+        for m in re.finditer(pat, text or ""):
+            ip = m.group(1)
+            if _is_lan_host(ip):
+                return ip
+    return ""
+
+
 class Device:
-    def __init__(self, adb_path: str, serial: str = ""):
+    def __init__(
+        self,
+        adb_path: str,
+        serial: str = "",
+        on_serial_changed: Callable[[str, str], None] | None = None,
+    ):
         self.adb = adb_path
         self.serial = serial
+        self._hw_serial = ""
+        self._on_serial_changed = on_serial_changed
 
     # ---- 基础命令 ----
 
@@ -242,14 +308,171 @@ class Device:
                     f"序列号 {self.serial} 对应多条在线 ADB transport，"
                     "且无法自动断开非 Android 接口"
                 )
+            self._remember_hw_serial()
             return self.serial
         if not devices:
             raise AdbError("没有在线的 adb 设备，请检查 USB 连接与调试授权。")
         self.serial = devices[0]
+        self._remember_hw_serial()
         return self.serial
 
+    def _remember_hw_serial(self) -> None:
+        """首次连上局域网设备后记住硬件序列号（ro.serialno），断网换 IP/端口时供 mDNS 精确匹配。"""
+        if self._hw_serial:
+            return
+        parsed = _split_serial(self.serial)
+        if parsed is None or not _is_lan_host(parsed[0]):
+            return
+        try:
+            hw = self.getprop("ro.serialno")
+        except Exception:  # noqa: BLE001 - 非致命缓存，读取失败不影响主流程
+            return
+        if hw:
+            self._hw_serial = hw
+
+    def _notify_serial_changed(self, old: str, new: str) -> None:
+        if not old or not new or old == new or self._on_serial_changed is None:
+            return
+        try:
+            self._on_serial_changed(old, new)
+        except Exception as e:  # noqa: BLE001 - 回调失败不能打断连接恢复
+            log(f"更新设备地址回调失败（已忽略）: {e}")
+
+    def mdns_services(self) -> list[MdnsService]:
+        """查询当前局域网内 Android 11+ 无线调试 mDNS 广播服务。"""
+        try:
+            proc = subprocess.run(
+                [self.adb, "mdns", "services"],
+                capture_output=True,
+                timeout=5,
+                creationflags=_NO_WINDOW,
+                check=False,
+            )
+        except Exception:  # noqa: BLE001 - 旧版 adb 或瞬时超时按无结果处理
+            return []
+        if proc.returncode != 0:
+            return []
+        return parse_mdns_services(proc.stdout.decode("utf-8", "replace"))
+
+    def _find_mdns_candidate(self, host: str) -> MdnsService | None:
+        """在 mDNS 广播里寻找同一台手机的新无线调试地址。
+
+        优先级：
+        1. 已缓存硬件序列号（`adb-<ro.serialno>-*`），即使手机重连 Wi-Fi 后 IP 也变了仍能命中；
+        2. 与旧地址相同局域网 IP（冷启动前端口已经变化时兜底）。
+        """
+        services = self.mdns_services()
+        if not services:
+            return None
+        if self._hw_serial:
+            prefix = f"adb-{self._hw_serial}-"
+            hw_matches = [s for s in services if s.instance.startswith(prefix)]
+            if hw_matches:
+                for s in hw_matches:
+                    if s.host == host:
+                        return s
+                return hw_matches[-1]
+        same_host = [s for s in services if s.host == host]
+        if same_host:
+            return same_host[-1]
+        return None
+
+    def _try_wireless_rediscover(
+        self, host: str, old_port: int, devices: list[str],
+    ) -> list[str]:
+        """无线真机旧端口连不上时自动找回新端口（5555 固定端口 + mDNS 无线调试广播）。"""
+        if not _is_lan_host(host):
+            return devices
+
+        candidates: list[tuple[str, str]] = []
+        # 1) 旧端口不是 5555 时，若同 IP 的 5555 端口已开启（如之前固定过 tcpip 5555），优先切回 5555
+        if old_port != 5555:
+            fixed_addr = f"{host}:5555"
+            if fixed_addr in devices or _tcp_reachable(host, 5555, timeout=1.5):
+                candidates.append((fixed_addr, "固定 5555 端口"))
+
+        # 2) 查询 mDNS 无线调试广播（Android 11+ 重连 Wi-Fi / 重开无线调试后会自动换新端口）
+        mdns_hit = self._find_mdns_candidate(host)
+        if mdns_hit is not None and mdns_hit.address != self.serial:
+            candidates.append((mdns_hit.address, f"mDNS 广播 {mdns_hit.instance}"))
+
+        # 3) 兜底：若 adb 自己已经把同 IP 的新端口连进了 devices 列表，直接切过去
+        for dev in devices:
+            parsed = _split_serial(dev)
+            if parsed is not None and parsed[0] == host and dev != self.serial:
+                if all(addr != dev for addr, _ in candidates):
+                    candidates.append((dev, "在线同 IP 新端口"))
+
+        for new_addr, source in candidates:
+            if new_addr not in devices:
+                self._connect_output(new_addr)
+            online = self.online_devices()
+            if new_addr in online:
+                old = self.serial
+                self.serial = new_addr
+                log(f"无线调试地址已自动切换（{source}）: {old} -> {new_addr}")
+                self._remember_hw_serial()
+                self._notify_serial_changed(old, new_addr)
+                return online
+        return devices
+
+    def _device_wifi_ip(self) -> str:
+        """从已连上的手机读取当前 Wi-Fi IPv4（供 USB 或未知 IP 切 tcpip 5555 用）。"""
+        for cmd in (
+            ("shell", "ip", "-f", "inet", "addr", "show", "wlan0"),
+            ("shell", "ip", "route"),
+        ):
+            proc = self._run(*cmd, check=False)
+            if proc.returncode == 0:
+                ip = _extract_ipv4(proc.stdout.decode("utf-8", "replace"))
+                if ip:
+                    return ip
+        return ""
+
+    def switch_to_tcpip(self, port: int = 5555, wait_timeout: float = 15.0) -> str:
+        """将当前在线手机切到固定 TCP/IP 端口（默认 5555），断开/切换 Wi-Fi 后端口不再变化。
+
+        支持直接从现有无线调试连接（无需插数据线）或 USB 连接切换。
+        切换完成后更新 `self.serial` 为 `<ip>:<port>` 并返回新地址。
+        """
+        current = self.ensure_connected()
+        parsed = _split_serial(current)
+        if parsed is not None and not _is_lan_host(parsed[0]):
+            raise AdbError(f"当前设备 {current} 是本机模拟器，无需固定无线端口")
+
+        host = parsed[0] if parsed is not None else self._device_wifi_ip()
+        if not host:
+            raise AdbError("无法获取手机局域网 IP，请确认手机已连接 Wi-Fi")
+
+        target = f"{host}:{port}"
+        if current == target:
+            return target
+
+        self._remember_hw_serial()
+        log(f"正在将设备 {current} 切换到固定端口 {target}（adb tcpip {port}）...")
+        self._run("tcpip", str(port))
+
+        deadline = time.monotonic() + wait_timeout
+        while time.monotonic() < deadline:
+            time.sleep(1.0)
+            if _tcp_reachable(host, port, timeout=1.5):
+                self._connect_output(target)
+                if target in self.online_devices():
+                    old = self.serial
+                    self.serial = target
+                    # 清理旧随机端口的残留 offline 条目（仅远程 host:port 需要 disconnect）
+                    if _split_serial(old) is not None and old != target:
+                        self._run_server("disconnect", old, check=False)
+                    log(f"已固定无线端口: {old} -> {target}（切 Wi-Fi / 断网后端口保持不变）")
+                    self._notify_serial_changed(old, target)
+                    return target
+        raise AdbError(
+            f"已执行 adb tcpip {port}，但 {wait_timeout:.0f}s 内未能连上 {target}；"
+            "请确认电脑与手机在同一 Wi-Fi 下"
+        )
+
     def _recover_unreachable(self, devices: list[str]) -> list[str]:
-        """目标远程设备不在线时自救：先 adb connect，必要时重启 adb server。返回最新在线列表。
+        """目标远程设备不在线时自救：先 adb connect，必要时重启 adb server，再走无线 mDNS 追新端口。
 
         只处理 host:port 形式的 serial（USB 真机不适用；emulator-* 别名由 adb 自己
         重连，不需要手动 connect）。
@@ -264,15 +487,25 @@ class Device:
         host, port = target
         out, timed_out = self._connect_output(self.serial)
         if not timed_out and out and "failed" not in out.lower():
-            return self.online_devices()  # connect 成功（connected to / already connected to）
+            online = self.online_devices()
+            if self.serial in online:
+                return online
         broken = timed_out or any(h in (out or "").lower() for h in _SERVER_BROKEN_HINTS)
         if broken and _tcp_reachable(host, port):
             reason = 'adb connect 超时挂住' if timed_out else f'adb 报告不可达（{out}）'
             log(f'{reason}，但本机直连 {self.serial} 正常，'
                 f'疑似 adb server 网络栈异常，重启 adb server 后重试')
             self._restart_server_restoring_remotes(devices)
-            return self.online_devices()
-        return self.online_devices()
+            online = self.online_devices()
+            if self.serial in online:
+                return online
+        else:
+            online = self.online_devices()
+            if self.serial in online:
+                return online
+
+        # 旧端口仍不在线：尝试局域网固定 5555 或 Android 11+ mDNS 广播找新端口
+        return self._try_wireless_rediscover(host, port, online)
 
     def _connect_output(self, serial: str) -> tuple[str, bool]:
         """执行 adb connect，返回 (输出文本, 是否超时)。

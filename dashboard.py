@@ -2116,6 +2116,40 @@ def adb_connect(addr: str) -> dict:
         return {'ok': False, 'msg': f'执行失败：{e}'}
 
 
+def adb_enable_tcpip(serial: str = '', port: int = 5555) -> dict:
+    """将当前在线手机切到固定 TCP/IP 端口（默认 5555）并写回 adb.device_serial。"""
+    from src.adb.device import AdbError, Device
+    configured, saved_serial = _adb_settings()
+    resolved, err = _resolve_adb(configured)
+    if not resolved:
+        return {'ok': False, 'msg': f'找不到 adb：{err}'}
+    target_serial = (serial or '').strip() or saved_serial
+    try:
+        port_i = int(port)
+        if not (1024 <= port_i <= 65535):
+            return {'ok': False, 'msg': '端口需在 1024~65535 之间'}
+    except (TypeError, ValueError):
+        return {'ok': False, 'msg': '端口号格式无效'}
+    try:
+        new_serial = Device(resolved, target_serial).switch_to_tcpip(port=port_i)
+    except AdbError as e:
+        return {'ok': False, 'msg': str(e)}
+    except Exception as e:  # noqa: BLE001
+        return {'ok': False, 'msg': f'固定端口失败：{e}'}
+
+    saved = apply_settings({'adb_serial': new_serial})
+    if saved.get('ok') and saved.get('applied'):
+        try:
+            write_text_atomic(RUNS / 'reload.signal', str(time.time()))
+        except OSError:
+            pass
+    return {
+        'ok': True,
+        'serial': new_serial,
+        'msg': f'已固定为 {new_serial}（断网/切 Wi-Fi 后端口保持不变；重启调度器生效）',
+    }
+
+
 def _pet_avatar_url() -> str:
     """返回当前缓存宠物立绘 URL，并低频后台检查手机是否有新换装快照。"""
     try:
@@ -3046,6 +3080,17 @@ class Handler(BaseHTTPRequestHandler):
                 payload = json.loads(self.rfile.read(length).decode('utf-8') or '{}')
                 result = adb_connect(str(payload.get('addr') or ''))
                 audit(f'ADB 连接(来自 {self.client_address[0]}): {payload.get("addr")} → {result.get("msg")}')
+                body = json.dumps(result, ensure_ascii=False).encode('utf-8')
+                self._send(200 if result.get('ok') else 400,
+                           'application/json; charset=utf-8', body)
+            elif u.path == '/api/adb/tcpip':
+                length = int(self.headers.get('Content-Length') or 0)
+                payload = json.loads(self.rfile.read(length).decode('utf-8') or '{}') if length > 0 else {}
+                result = adb_enable_tcpip(
+                    str(payload.get('serial') or ''),
+                    int(payload.get('port') or 5555),
+                )
+                audit(f'ADB 固定无线端口(来自 {self.client_address[0]}): {result.get("msg")}')
                 body = json.dumps(result, ensure_ascii=False).encode('utf-8')
                 self._send(200 if result.get('ok') else 400,
                            'application/json; charset=utf-8', body)

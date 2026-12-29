@@ -311,6 +311,12 @@ export const fetchAdb = (): Promise<AdbInfo> => getJSON('/api/adb')
 export const connectAdb = (addr: string): Promise<{ ok: boolean; msg: string; addr?: string }> =>
   requestJSON('/api/adb/connect', { method: 'POST', body: JSON.stringify({ addr }) })
 
+export const enableAdbTcpip = (
+  serial = '',
+  port = 5555,
+): Promise<{ ok: boolean; serial?: string; msg: string }> =>
+  requestJSON('/api/adb/tcpip', { method: 'POST', body: JSON.stringify({ serial, port }) })
+
 /** A screenshot only reads the device; it never opens QQ or starts a task. */
 export async function fetchDeviceScreenshot(): Promise<{ blob: Blob; at: string }> {
   const c = readConnection()
