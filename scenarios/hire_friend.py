@@ -54,11 +54,30 @@ from scenarios.work import DURATION_BOXES, WorkScenario
 
 PROGRESS_FILE = HIRE_FRIEND_PROGRESS_FILE
 
-HIRE_CD_POLL_SECONDS = 60  # 雇佣 CD 未到时的复测间隔（秒）：不原地等（CD 可能提前结束），延后到点再调度
+HIRE_CD_POLL_SECONDS = 60      # 短 CD（<= 3 分钟）时的基础复测间隔（秒）
+HIRE_CD_POLL_MIN_SECONDS = 15  # 临近结束时的最短复测间隔（秒）
+HIRE_CD_POLL_MAX_SECONDS = 600 # 长 CD（小时级）时的复测上限（秒 = 10 分钟，兼顾省切换与防对方提前召回）
+HIRE_CD_PROBE_SLEEP = 2.0      # 01:xx~04:xx 歧义区间原地复读间隔（秒），区分 HH:MM 与 MM:SS
+HIRE_CD_PROBE_RETRY = 1.5      # 首次复读恰逢整分跳变（差 1）时的二次复核间隔（秒）
+HIRE_CD_AMBIGUOUS_MAX_FIRST = 4  # 单次打工/被雇佣最长 4 小时，仅 1<=XX<=4 可能是 HH:MM
 HIRE_CD_WAIT_SLICE = 120   # `hire_cd_policy: wait` 时单次原地睡眠上限（秒），醒来复读 CD（可能提前结束）
 HIRE_PANEL_WAIT = 3.0   # 点 hire 后打工面板的加载等待（秒），等完再检测面板
 HIRE_PANEL_ATTEMPTS = 3  # 点 hire 未进打工面板的重试次数
 HIRE_PANEL_CHECKS = 3   # 每次等待后面板（选择框）出现的检测次数
+
+
+def _format_cd(secs: int) -> str:
+    """格式化剩余 CD 给日志与仪表盘展示：>=1 小时显示「X小时YY分」，否则显示「MM:SS」。"""
+    if secs >= 3600:
+        return f'{secs // 3600}小时{(secs % 3600) // 60:02d}分'
+    return f'{secs // 60}:{secs % 60:02d}'
+
+
+def _hire_cd_poll_seconds(secs: int) -> int:
+    """按剩余 CD 动态计算复测间隔：短 CD 精准蹲点，长 CD 拉长至最多 10 分钟避免每分钟白跑。"""
+    if secs <= 180:
+        return max(HIRE_CD_POLL_MIN_SECONDS, min(HIRE_CD_POLL_SECONDS, secs + 2))
+    return min(HIRE_CD_POLL_MAX_SECONDS, max(HIRE_CD_POLL_SECONDS, secs // 3))
 
 
 class FriendHireScenario(FriendCareScenario):
@@ -72,12 +91,8 @@ class FriendHireScenario(FriendCareScenario):
 
     # ---- 雇佣 CD ----
 
-    def hire_cd_seconds(self) -> int | None:
-        """OCR hire 控件范围，解析雇佣剩余 CD 倒计时（如 28:05），返回剩余秒数；
-        没有倒计时返回 None（可雇佣）。hire 控件未定位到也返回 None（由调用方判按钮）。"""
-        bounds = see_bounds(self.dev, 'hire')
-        if not bounds:
-            return None
+    def _read_hire_cd_pair(self, bounds) -> tuple[int, int] | None:
+        """对 hire 控件区域做一次 OCR，解析 XX:YY 二元组；无倒计时返回 None。"""
         x1, y1, x2, y2 = bounds
         results = ocr_texts(self.screen()[y1:y2, x1:x2])
         log('雇佣按钮区域 OCR: '
@@ -85,16 +100,63 @@ class FriendHireScenario(FriendCareScenario):
         for text, *_ in results:
             m = re.search(r'(\d{1,3}):(\d{2})', text.replace(' ', ''))
             if m:
-                return int(m.group(1)) * 60 + int(m.group(2))
+                a, b = int(m.group(1)), int(m.group(2))
+                if 0 <= b < 60:
+                    return a, b
         return None
+
+    def hire_cd_seconds(self, *, probe_unit: bool = True) -> int | None:
+        """OCR hire 控件范围，解析雇佣剩余 CD 倒计时并返回剩余秒数；无倒计时返回 None。
+
+        游戏在好友家 hire 按钮上同时用 `XX:YY` 表示两种精度：
+          · 剩余 >= 1 小时：显示 `HH:MM`（每分钟减 1，且 1 <= XX <= 4）
+          · 剩余 < 1 小时：显示 `MM:SS`（每秒减 1）
+        单帧无法区分 `02:04` 是 2 小时 04 分还是 2 分 04 秒。当 `1 <= XX <= 4` 且
+        `probe_unit=True` 时，原地间隔 2 秒再读一次看跳变速率：
+          · 没动 → `HH:MM`；降 >= 2 → `MM:SS`；恰降 1 再等 1.5 秒复核一次，消除整分边界误判。
+        """
+        bounds = see_bounds(self.dev, 'hire')
+        if not bounds:
+            return None
+        first = self._read_hire_cd_pair(bounds)
+        if first is None:
+            return None
+        a1, b1 = first
+        val1 = a1 * 60 + b1
+        if not probe_unit or a1 == 0 or a1 > HIRE_CD_AMBIGUOUS_MAX_FIRST:
+            return val1
+        time.sleep(HIRE_CD_PROBE_SLEEP)
+        second = self._read_hire_cd_pair(bounds)
+        if second is None:
+            return None
+        a2, b2 = second
+        val2 = a2 * 60 + b2
+        drop = val1 - val2
+        if drop == 0:
+            log(f'雇佣 CD 复读未跳变（{a1:02d}:{b1:02d}），判定为小时:分钟格式（{a2}小时{b2:02d}分）')
+            return val2 * 60
+        if drop >= 2:
+            return val2
+        if drop == 1:
+            time.sleep(HIRE_CD_PROBE_RETRY)
+            third = self._read_hire_cd_pair(bounds)
+            if third is None:
+                return None
+            a3, b3 = third
+            val3 = a3 * 60 + b3
+            if val3 == val2:
+                log(f'雇佣 CD 二次复读未跳变（{a3:02d}:{b3:02d}），判定为小时:分钟格式（{a3}小时{b3:02d}分）')
+                return val3 * 60
+            return val3
+        return val2
 
     def wait_hire_ready(self, policy: str = 'defer', prefer: str = '',
                         note: str = '') -> bool:
         """检查雇佣 CD，按 `work.hire_cd_policy` 决定 CD 没好时怎么办。
 
         policy：
-          defer = 抛 TaskDeferred 延后 HIRE_CD_POLL_SECONDS 秒复测（不原地等，
-                  CD 可能提前结束，等待期间调度器去跑冒险/护理等其他任务）—— 返回 True 不会发生
+          defer = 抛 TaskDeferred 延后复测（短 CD 精准蹲点、长 CD 最长 10 分钟复测，
+                  不原地等，等待期间调度器去跑冒险/护理等其他任务）—— 返回 True 不会发生
           wait  = 原地等 CD 走完（最长可能占住调度器半小时，配置里写明了代价）
           panel = 放弃"去好友家雇他"，返回 False 让调用方改走打工面板路径
 
@@ -108,7 +170,7 @@ class FriendHireScenario(FriendCareScenario):
             if secs is None:
                 log('雇佣 CD 已就绪，可以雇佣')
                 return True
-            left = f'{secs // 60}:{secs % 60:02d}'
+            left = _format_cd(secs)
             if policy == 'panel':
                 log(f'雇佣 CD 还剩 {left}，不空等：改走打工面板路径')
                 return False
@@ -117,9 +179,10 @@ class FriendHireScenario(FriendCareScenario):
                 log(f'雇佣 CD 还剩 {left}，按配置原地等待（本次等 {wait} 秒）')
                 time.sleep(wait)
                 continue
-            until = datetime.now() + timedelta(seconds=HIRE_CD_POLL_SECONDS)
-            raise TaskDeferred(until, f'雇佣剩余 CD {left}，'
-                                      f'{HIRE_CD_POLL_SECONDS} 秒后复测',
+            poll = _hire_cd_poll_seconds(secs)
+            until = datetime.now() + timedelta(seconds=poll)
+            poll_desc = f'{poll // 60} 分钟' if poll >= 120 else f'{poll} 秒'
+            raise TaskDeferred(until, f'雇佣剩余 CD {left}，{poll_desc}后复测',
                                prefer=prefer, note=note)
 
     # ---- 雇佣并打工 ----
@@ -169,7 +232,7 @@ class FriendHireScenario(FriendCareScenario):
         # 14:26）——说明雇佣八成已经生效，只是面板没弹出来，却被判成"没进面板"
         # → 走重启恢复 → 白重启一次 + 白丢一次雇佣机会。CD 是不是 None 是分水岭：
         # 有倒计时 = 雇佣已生效（该去打工面板找活干，而不是重启）。
-        cd_after = self.hire_cd_seconds()
+        cd_after = self.hire_cd_seconds(probe_unit=False)
         self._save_fail_shot('hire_fail')
         raise RuntimeError(f'多次点击 hire 仍未进入打工面板（点后 CD={cd_after}）')
 

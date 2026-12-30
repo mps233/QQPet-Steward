@@ -59,7 +59,7 @@ def validate_inputs() -> list[str]:
     for path in (
         CONFIG, DESKTOP_DIR / "tauri.conf.json", DESKTOP_DIR / "Cargo.toml",
         DESKTOP_DIR / "Cargo.lock", DESKTOP_DIR / "app" / "index.html",
-        DESKTOP_DIR / "app" / "panel.html", ICON_SOURCE, TAURI_CLI,
+        DESKTOP_DIR / "app" / "popover-chrome.js", ICON_SOURCE, TAURI_CLI,
         ROOT / "web" / "dist" / "index.html",
     ):
         if not path.is_file():

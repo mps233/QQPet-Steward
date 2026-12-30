@@ -7,7 +7,10 @@ use std::{
     net::{IpAddr, SocketAddr, TcpStream, ToSocketAddrs},
     path::{Path, PathBuf},
     process::{Command, Stdio},
-    sync::{Arc, Mutex},
+    sync::{
+        atomic::{AtomicBool, AtomicU64, Ordering as AtomicOrdering},
+        Arc, Mutex,
+    },
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 use tauri::{
@@ -27,10 +30,23 @@ const DASHBOARD_LABEL: &str = "dashboard";
 const DASHBOARD_WINDOW_TITLE: &str = "QQPet-Steward";
 const LAUNCHER_LABEL: &str = "launcher";
 const PANEL_LABEL: &str = "menu-panel";
+const PANEL_WINDOW_TITLE: &str = "QQPet-Steward 托盘";
 const TRAY_LABEL: &str = "qqpet";
 const MAX_REDIRECTS: usize = 5;
 const TRAY_ICON_BYTES: &[u8] = include_bytes!("../icons/tray-icon.png");
 const WINDOW_CHROME_SCRIPT: &str = include_str!("../app/window-chrome.js");
+const POPOVER_CHROME_SCRIPT: &str = include_str!("../app/popover-chrome.js");
+const POPOVER_WIDTH: f64 = 430.0;
+const POPOVER_HEIGHT: f64 = 770.0;
+const POPOVER_MARGIN: f64 = 12.0;
+const POPOVER_ARROW_GAP: f64 = 2.0;
+const POPOVER_ARROW_HEIGHT: f64 = 10.0;
+const POPOVER_ARROW_HALF_W: f64 = 11.0;
+const POPOVER_CORNER_RADIUS: f64 = 16.0;
+const POPOVER_REOPEN_GUARD: Duration = Duration::from_millis(250);
+const POPOVER_FADE_IN_MS: u64 = 96;
+const POPOVER_FADE_OUT_MS: u64 = 150;
+const POPOVER_FADE_STEPS: u32 = 10;
 const BACKGROUND_LABEL: &str = "ai.qqpet.dashboard.app";
 const RELEASE_PAGE: &str = "https://github.com/mps233/QQPet-Steward/releases/latest";
 const UPDATE_CHECK_INTERVAL_SECONDS: u64 = 6 * 60 * 60;
@@ -647,6 +663,10 @@ struct ShellState {
     dashboard_child: Mutex<Option<u32>>,
     exit_requested: Mutex<bool>,
     primary_window: Mutex<PrimaryWindowIntent>,
+    popover_hidden_at: Mutex<Option<Instant>>,
+    popover_layout: Mutex<Option<PopoverLayout>>,
+    popover_anim_gen: AtomicU64,
+    popover_hiding: AtomicBool,
     backend_verified: Mutex<bool>,
     update: UpdateState,
 }
@@ -1426,37 +1446,209 @@ fn request_app_exit(app: &tauri::AppHandle) {
     app.exit(0);
 }
 
-fn ensure_panel(app: &tauri::AppHandle) -> Result<WebviewWindow, String> {
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct PopoverLayout {
+    x: f64,
+    y: f64,
+    width: f64,
+    height: f64,
+    arrow_x: f64,
+    arrow_top: bool,
+}
+
+#[cfg(target_os = "macos")]
+fn apply_macos_popover_shape(window: &WebviewWindow, layout: PopoverLayout) {
+    use objc2::msg_send;
+    use objc2::runtime::{AnyClass, AnyObject, Bool};
+    use std::ffi::c_void;
+
+    #[link(name = "CoreGraphics", kind = "framework")]
+    extern "C" {
+        fn CGPathCreateMutable() -> *mut c_void;
+        fn CGPathMoveToPoint(path: *mut c_void, m: *const c_void, x: f64, y: f64);
+        fn CGPathAddLineToPoint(path: *mut c_void, m: *const c_void, x: f64, y: f64);
+        fn CGPathAddQuadCurveToPoint(
+            path: *mut c_void,
+            m: *const c_void,
+            cpx: f64,
+            cpy: f64,
+            x: f64,
+            y: f64,
+        );
+        fn CGPathAddArcToPoint(
+            path: *mut c_void,
+            m: *const c_void,
+            x1: f64,
+            y1: f64,
+            x2: f64,
+            y2: f64,
+            radius: f64,
+        );
+        fn CGPathCloseSubpath(path: *mut c_void);
+        fn CGPathRelease(path: *mut c_void);
+    }
+
+    let Ok(ns_window_ptr) = window.ns_window() else {
+        return;
+    };
+    let ns_window = ns_window_ptr as *mut AnyObject;
+    if ns_window.is_null() {
+        return;
+    }
+    unsafe {
+        let _: () = msg_send![ns_window, setOpaque: Bool::NO];
+        if let Some(ns_color_cls) = AnyClass::get(c"NSColor") {
+            let clear: *mut AnyObject = msg_send![ns_color_cls, clearColor];
+            if !clear.is_null() {
+                let _: () = msg_send![ns_window, setBackgroundColor: clear];
+            }
+        }
+        let content_view: *mut AnyObject = msg_send![ns_window, contentView];
+        if !content_view.is_null() {
+            let _: () = msg_send![content_view, setWantsLayer: Bool::YES];
+            let layer: *mut AnyObject = msg_send![content_view, layer];
+            if !layer.is_null() {
+                let flipped: Bool = msg_send![layer, isGeometryFlipped];
+                let w = layout.width;
+                let h = layout.height;
+                let r = POPOVER_CORNER_RADIUS;
+                let ah = POPOVER_ARROW_HEIGHT;
+                let aw = POPOVER_ARROW_HALF_W;
+                let ax = layout.arrow_x;
+                let map_y = |y: f64| if flipped.as_bool() { y } else { h - y };
+
+                let path = CGPathCreateMutable();
+                if !path.is_null() {
+                    let top = if layout.arrow_top { ah } else { 0.0 };
+                    let bottom = if layout.arrow_top { h } else { h - ah };
+                    let null = std::ptr::null();
+
+                    CGPathMoveToPoint(path, null, r, map_y(top));
+                    if layout.arrow_top {
+                        CGPathAddLineToPoint(path, null, ax - aw, map_y(top));
+                        CGPathAddLineToPoint(path, null, ax - 1.5, map_y(1.2));
+                        CGPathAddQuadCurveToPoint(path, null, ax, map_y(0.0), ax + 1.5, map_y(1.2));
+                        CGPathAddLineToPoint(path, null, ax + aw, map_y(top));
+                    }
+                    CGPathAddLineToPoint(path, null, w - r, map_y(top));
+                    CGPathAddArcToPoint(path, null, w, map_y(top), w, map_y(top + r), r);
+                    CGPathAddLineToPoint(path, null, w, map_y(bottom - r));
+                    CGPathAddArcToPoint(path, null, w, map_y(bottom), w - r, map_y(bottom), r);
+                    if !layout.arrow_top {
+                        CGPathAddLineToPoint(path, null, ax + aw, map_y(bottom));
+                        CGPathAddLineToPoint(path, null, ax + 1.5, map_y(h - 1.2));
+                        CGPathAddQuadCurveToPoint(
+                            path,
+                            null,
+                            ax,
+                            map_y(h),
+                            ax - 1.5,
+                            map_y(h - 1.2),
+                        );
+                        CGPathAddLineToPoint(path, null, ax - aw, map_y(bottom));
+                    }
+                    CGPathAddLineToPoint(path, null, r, map_y(bottom));
+                    CGPathAddArcToPoint(path, null, 0.0, map_y(bottom), 0.0, map_y(bottom - r), r);
+                    CGPathAddLineToPoint(path, null, 0.0, map_y(top + r));
+                    CGPathAddArcToPoint(path, null, 0.0, map_y(top), r, map_y(top), r);
+                    CGPathCloseSubpath(path);
+
+                    if let Some(shape_cls) = AnyClass::get(c"CAShapeLayer") {
+                        let mask: *mut AnyObject = msg_send![shape_cls, layer];
+                        if !mask.is_null() {
+                            let _: () = msg_send![mask, setPath: path];
+                            let _: () = msg_send![layer, setCornerRadius: 0.0_f64];
+                            let _: () = msg_send![layer, setMasksToBounds: Bool::NO];
+                            let _: () = msg_send![layer, setMask: mask];
+                        }
+                    }
+                    CGPathRelease(path);
+                }
+            }
+        }
+        let _: () = msg_send![ns_window, setHasShadow: Bool::YES];
+        let _: () = msg_send![ns_window, invalidateShadow];
+    }
+}
+
+fn ensure_tray_dashboard(
+    app: &tauri::AppHandle,
+    server: &str,
+    session: &DesktopSession,
+) -> Result<WebviewWindow, String> {
+    let base = base_url(server)?;
+    let state = app
+        .try_state::<ShellState>()
+        .ok_or_else(|| "客户端状态未初始化".to_owned())?;
+    let trusted = state.dashboard_origin.clone();
+    trusted
+        .lock()
+        .map_err(|_| "仪表盘导航状态已损坏".to_owned())?
+        .replace(base.clone());
     if let Some(window) = app.get_webview_window(PANEL_LABEL) {
+        let on_origin = window
+            .url()
+            .ok()
+            .is_some_and(|current| same_origin(&current, &base));
+        if !on_origin {
+            let _ = window.clear_all_browsing_data();
+            install_session(&window, &base, session)?;
+            window
+                .navigate(base)
+                .map_err(|error| format!("无法加载托盘主界面：{error}"))?;
+        }
         return Ok(window);
     }
-    let window = WebviewWindowBuilder::new(app, PANEL_LABEL, WebviewUrl::App("panel.html".into()))
-        .title(DASHBOARD_WINDOW_TITLE)
-        .inner_size(1.0, 1.0)
-        .resizable(false)
-        .maximizable(false)
-        .minimizable(false)
-        .decorations(false)
-        .always_on_top(true)
-        .visible_on_all_workspaces(true)
-        .skip_taskbar(true)
-        .focused(false)
-        // Avoid a native outline around the card's transparent CSS shadow.
-        .shadow(false)
-        .accept_first_mouse(true)
-        .visible(false);
+
+    let window = WebviewWindowBuilder::new(
+        app,
+        PANEL_LABEL,
+        WebviewUrl::External(tauri::Url::parse("about:blank").unwrap()),
+    )
+    .title(PANEL_WINDOW_TITLE)
+    .inner_size(POPOVER_WIDTH, POPOVER_HEIGHT)
+    .resizable(false)
+    .maximizable(false)
+    .minimizable(false)
+    .decorations(false)
+    .always_on_top(true)
+    .visible_on_all_workspaces(true)
+    .skip_taskbar(true)
+    .focused(false)
+    .shadow(true)
+    .accept_first_mouse(true)
+    .visible(false)
+    .incognito(state.transient)
+    .initialization_script(POPOVER_CHROME_SCRIPT);
     #[cfg(target_os = "windows")]
     let window = window.transparent(true);
     let window = window
+        .on_navigation(move |url| {
+            if dashboard_navigation_allowed(url, &trusted) {
+                true
+            } else {
+                let _ = open_external_url(url.as_str());
+                false
+            }
+        })
+        .on_new_window(move |url, _features| {
+            let _ = open_external_url(url.as_str());
+            tauri::webview::NewWindowResponse::Deny
+        })
+        .on_document_title_changed(|window, _title| {
+            let _ = window.set_title(PANEL_WINDOW_TITLE);
+        })
         .build()
-        .map_err(|error| format!("无法创建菜单栏面板：{error}"))?;
+        .map_err(|error| format!("无法创建托盘主界面：{error}"))?;
+    let _ = window.set_background_color(Some(tauri::window::Color(0, 0, 0, 0)));
+    install_session(&window, &base, session)?;
     window
-        .set_background_color(Some(tauri::window::Color(0, 0, 0, 0)))
-        .map_err(|error| format!("无法设置面板透明背景：{error}"))?;
+        .navigate(base)
+        .map_err(|error| format!("无法打开托盘主界面：{error}"))?;
     Ok(window)
 }
 
-fn panel_anchor(rect: &tauri::Rect, scale: f64) -> (f64, f64) {
+fn tray_rect_physical(rect: &tauri::Rect, scale: f64) -> (f64, f64, f64, f64) {
     let (rect_x, rect_y) = match rect.position {
         tauri::Position::Physical(position) => (position.x as f64, position.y as f64),
         tauri::Position::Logical(position) => (position.x * scale, position.y * scale),
@@ -1465,11 +1657,83 @@ fn panel_anchor(rect: &tauri::Rect, scale: f64) -> (f64, f64) {
         tauri::Size::Physical(size) => (size.width as f64, size.height as f64),
         tauri::Size::Logical(size) => (size.width * scale, size.height * scale),
     };
-    (rect_x + rect_w / 2.0, rect_y + rect_h)
+    (rect_x, rect_y, rect_w, rect_h)
+}
+
+fn popover_bounds(icon: (f64, f64, f64, f64), work: (f64, f64, f64, f64)) -> PopoverLayout {
+    let (icon_x, icon_y, icon_w, icon_h) = icon;
+    let (work_x, work_y, work_w, work_h) = work;
+    let width = POPOVER_WIDTH.min((work_w - POPOVER_MARGIN * 2.0).max(280.0));
+    let height = POPOVER_HEIGHT.min((work_h - POPOVER_ARROW_GAP - POPOVER_MARGIN).max(360.0));
+    let min_x = work_x + POPOVER_MARGIN;
+    let max_x = (work_x + work_w - POPOVER_MARGIN - width).max(min_x);
+    let icon_center_x = icon_x + icon_w / 2.0;
+    let x = (icon_center_x - width / 2.0).clamp(min_x, max_x).round();
+    let tray_center_y = icon_y + icon_h / 2.0;
+    let work_center_y = work_y + work_h / 2.0;
+    let arrow_top = tray_center_y <= work_center_y;
+    let min_y = work_y + POPOVER_ARROW_GAP;
+    let max_y = (work_y + work_h - POPOVER_ARROW_GAP - height).max(min_y);
+    let raw_y = if arrow_top {
+        (icon_y + icon_h + POPOVER_ARROW_GAP).max(min_y)
+    } else {
+        (icon_y - height - POPOVER_ARROW_GAP).min(max_y)
+    };
+    let y = raw_y.clamp(min_y, max_y).round();
+    let width = width.round();
+    let height = height.round();
+    let arrow_margin = POPOVER_CORNER_RADIUS + POPOVER_ARROW_HALF_W + 6.0;
+    let arrow_x = (icon_center_x - x)
+        .clamp(arrow_margin, (width - arrow_margin).max(arrow_margin))
+        .round();
+    PopoverLayout {
+        x,
+        y,
+        width,
+        height,
+        arrow_x,
+        arrow_top,
+    }
+}
+
+fn popover_fallback_bounds(work: (f64, f64, f64, f64), bottom_anchored: bool) -> PopoverLayout {
+    let (work_x, work_y, work_w, work_h) = work;
+    let width = POPOVER_WIDTH
+        .min((work_w - POPOVER_MARGIN * 2.0).max(280.0))
+        .round();
+    let height = POPOVER_HEIGHT
+        .min((work_h - POPOVER_ARROW_GAP - POPOVER_MARGIN).max(360.0))
+        .round();
+    let min_x = work_x + POPOVER_MARGIN;
+    let x = (work_x + work_w - POPOVER_MARGIN - width)
+        .max(min_x)
+        .round();
+    let min_y = work_y + POPOVER_ARROW_GAP;
+    let y = if bottom_anchored {
+        (work_y + work_h - POPOVER_ARROW_GAP - height)
+            .max(min_y)
+            .round()
+    } else {
+        min_y.round()
+    };
+    let arrow_margin = POPOVER_CORNER_RADIUS + POPOVER_ARROW_HALF_W + 6.0;
+    let arrow_x = (width - 48.0).clamp(arrow_margin, (width - arrow_margin).max(arrow_margin));
+    PopoverLayout {
+        x,
+        y,
+        width,
+        height,
+        arrow_x,
+        arrow_top: !bottom_anchored,
+    }
 }
 
 #[cfg(target_os = "macos")]
-fn tray_scale(app: &tauri::AppHandle) -> Result<f64, String> {
+fn tray_scale(
+    app: &tauri::AppHandle,
+    _panel: &WebviewWindow,
+    _rect: &tauri::Rect,
+) -> Result<f64, String> {
     app.tray_by_id(TRAY_LABEL)
         .ok_or_else(|| "无法读取菜单栏图标".to_owned())?
         .with_inner_tray_icon(|tray| {
@@ -1483,22 +1747,19 @@ fn tray_scale(app: &tauri::AppHandle) -> Result<f64, String> {
 }
 
 #[cfg(target_os = "windows")]
-fn tray_scale(app: &tauri::AppHandle) -> Result<f64, String> {
-    let rect = app
-        .tray_by_id(TRAY_LABEL)
-        .and_then(|tray| tray.rect().ok().flatten())
-        .ok_or_else(|| "无法读取托盘图标位置".to_owned())?;
-    let panel = app
-        .get_webview_window(PANEL_LABEL)
-        .ok_or_else(|| "托盘面板尚未准备完成".to_owned())?;
+fn tray_scale(
+    _app: &tauri::AppHandle,
+    panel: &WebviewWindow,
+    rect: &tauri::Rect,
+) -> Result<f64, String> {
     panel
         .available_monitors()
         .map_err(|error| format!("无法读取显示器信息：{error}"))?
         .into_iter()
         .find(|monitor| {
-            let (x, y) = panel_anchor(&rect, monitor.scale_factor());
+            let (rx, ry, rw, rh) = tray_rect_physical(rect, monitor.scale_factor());
             panel_monitor_matches(
-                (x, y - 1.0),
+                (rx + rw / 2.0, ry + rh / 2.0),
                 monitor.scale_factor(),
                 monitor.scale_factor(),
                 monitor.position(),
@@ -1510,7 +1771,11 @@ fn tray_scale(app: &tauri::AppHandle) -> Result<f64, String> {
 }
 
 #[cfg(not(any(target_os = "macos", target_os = "windows")))]
-fn tray_scale(_app: &tauri::AppHandle) -> Result<f64, String> {
+fn tray_scale(
+    _app: &tauri::AppHandle,
+    _panel: &WebviewWindow,
+    _rect: &tauri::Rect,
+) -> Result<f64, String> {
     Err("当前系统不支持托盘状态面板".to_owned())
 }
 
@@ -1529,89 +1794,318 @@ fn panel_monitor_matches(
         && anchor.1 < origin.y as f64 + size.height as f64
 }
 
-fn position_panel(panel: &WebviewWindow, rect: tauri::Rect, tray_scale: f64) -> Result<(), String> {
-    let (anchor_x, anchor_y) = panel_anchor(&rect, tray_scale);
-    let monitor = panel
-        .available_monitors()
-        .map_err(|error| format!("无法读取显示器信息：{error}"))?
-        .into_iter()
-        .find(|monitor| {
-            panel_monitor_matches(
-                (anchor_x, anchor_y - 1.0),
-                tray_scale,
-                monitor.scale_factor(),
-                monitor.position(),
-                monitor.size(),
-            )
-        })
-        .ok_or_else(|| "无法定位菜单栏图标所在的显示器".to_owned())?;
-    let scale = monitor.scale_factor();
-    let area = monitor.work_area();
-    let x = area.position.x as f64;
-    let y = area.position.y as f64;
+fn apply_panel_bounds(
+    panel: &WebviewWindow,
+    layout: PopoverLayout,
+    scale: f64,
+) -> Result<(), String> {
     #[cfg(not(target_os = "windows"))]
-    panel
-        .set_size(tauri::Size::Logical(area.size.to_logical::<f64>(scale)))
-        .map_err(|error| format!("无法调整面板大小：{error}"))?;
-    #[cfg(not(target_os = "windows"))]
-    panel
-        .set_position(tauri::Position::Logical(
-            area.position.to_logical::<f64>(scale),
-        ))
-        .map_err(|error| format!("无法定位菜单栏面板：{error}"))?;
+    {
+        let _ = scale;
+        panel
+            .set_size(tauri::Size::Logical(tauri::LogicalSize::new(
+                layout.width,
+                layout.height,
+            )))
+            .map_err(|error| format!("无法调整托盘界面大小：{error}"))?;
+        panel
+            .set_position(tauri::Position::Logical(tauri::LogicalPosition::new(
+                layout.x, layout.y,
+            )))
+            .map_err(|error| format!("无法定位托盘界面：{error}"))?;
+    }
     #[cfg(target_os = "windows")]
     {
         panel
-            .set_size(tauri::Size::Physical(area.size))
-            .map_err(|error| format!("无法设置托盘面板大小：{error}"))?;
+            .set_size(tauri::Size::Physical(tauri::PhysicalSize::new(
+                (layout.width * scale).round().max(1.0) as u32,
+                (layout.height * scale).round().max(1.0) as u32,
+            )))
+            .map_err(|error| format!("无法调整托盘界面大小：{error}"))?;
         panel
-            .set_position(tauri::Position::Physical(area.position))
-            .map_err(|error| format!("无法定位托盘面板：{error}"))?;
+            .set_position(tauri::Position::Physical(tauri::PhysicalPosition::new(
+                (layout.x * scale).round() as i32,
+                (layout.y * scale).round() as i32,
+            )))
+            .map_err(|error| format!("无法定位托盘界面：{error}"))?;
     }
-    let anchor = tauri::PhysicalPosition::new(anchor_x - x, anchor_y - y);
-    panel
-        .eval(&format!(
-            "window.__qpetAnchor = {{ x: {}, y: {}, scale: {} }}; window.__qpetPlace?.(); window.__qpetRefresh?.();",
-            anchor.x.round(),
-            anchor.y.round(),
-            scale
-        ))
-        .map_err(|error| format!("无法通知面板定位：{error}"))
+    Ok(())
 }
 
-fn toggle_panel(app: &tauri::AppHandle, rect: Option<tauri::Rect>) {
-    let panel = match ensure_panel(app) {
-        Ok(panel) => panel,
-        Err(error) => {
-            eprintln!("[qqpet] {error}");
-            return;
-        }
-    };
-    if panel.is_visible().unwrap_or(false) {
-        let _ = panel.hide();
-        return;
-    }
+fn position_panel(
+    app: &tauri::AppHandle,
+    panel: &WebviewWindow,
+    rect: Option<tauri::Rect>,
+) -> Result<PopoverLayout, String> {
     let rect = rect.or_else(|| {
         app.tray_by_id(TRAY_LABEL)
             .and_then(|tray| tray.rect().ok().flatten())
     });
-    let Some(rect) = rect else {
-        eprintln!("[qqpet] 无法定位菜单栏图标");
+    if let Some(rect) = rect {
+        if let Ok(scale_hint) = tray_scale(app, panel, &rect) {
+            let (rx, ry, rw, rh) = tray_rect_physical(&rect, scale_hint);
+            let center = (rx + rw / 2.0, ry + rh / 2.0);
+            if let Ok(monitors) = panel.available_monitors() {
+                if let Some(monitor) = monitors.into_iter().find(|monitor| {
+                    panel_monitor_matches(
+                        center,
+                        scale_hint,
+                        monitor.scale_factor(),
+                        monitor.position(),
+                        monitor.size(),
+                    )
+                }) {
+                    let scale = monitor.scale_factor();
+                    let area = monitor.work_area();
+                    let work = (
+                        area.position.x as f64 / scale,
+                        area.position.y as f64 / scale,
+                        area.size.width as f64 / scale,
+                        area.size.height as f64 / scale,
+                    );
+                    let icon = (rx / scale, ry / scale, rw / scale, rh / scale);
+                    let layout = popover_bounds(icon, work);
+                    apply_panel_bounds(panel, layout, scale)?;
+                    return Ok(layout);
+                }
+            }
+        }
+    }
+    let monitor = panel
+        .primary_monitor()
+        .ok()
+        .flatten()
+        .or_else(|| {
+            panel
+                .available_monitors()
+                .ok()
+                .and_then(|mut list| list.pop())
+        })
+        .ok_or_else(|| "无法读取显示器信息".to_owned())?;
+    let scale = monitor.scale_factor();
+    let area = monitor.work_area();
+    let work = (
+        area.position.x as f64 / scale,
+        area.position.y as f64 / scale,
+        area.size.width as f64 / scale,
+        area.size.height as f64 / scale,
+    );
+    let bottom_anchored = cfg!(target_os = "windows");
+    let layout = popover_fallback_bounds(work, bottom_anchored);
+    apply_panel_bounds(panel, layout, scale)?;
+    Ok(layout)
+}
+
+fn sync_popover_chrome(panel: &WebviewWindow, layout: PopoverLayout) {
+    let edge = if layout.arrow_top { "top" } else { "bottom" };
+    let _ = panel.eval(format!(
+        "window.__qpetPopoverLayout = {{ edge: '{edge}', arrowX: {}, width: {}, height: {} }}; window.__qpetApplyPopoverLayout?.();",
+        layout.arrow_x, layout.width, layout.height
+    ));
+}
+
+#[cfg(target_os = "macos")]
+fn set_window_alpha(window: &WebviewWindow, alpha: f64) {
+    use objc2::msg_send;
+    use objc2::runtime::AnyObject;
+
+    if let Ok(ns_window_ptr) = window.ns_window() {
+        let ns_window = ns_window_ptr as *mut AnyObject;
+        if !ns_window.is_null() {
+            unsafe {
+                let _: () = msg_send![ns_window, setAlphaValue: alpha];
+            }
+        }
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+fn set_window_alpha(window: &WebviewWindow, alpha: f64) {
+    let _ = window.eval(format!(
+        "if (document.documentElement) document.documentElement.style.opacity = '{alpha:.3}';"
+    ));
+}
+
+fn hide_panel_animated(app: &tauri::AppHandle, panel: WebviewWindow, record_blur: bool) {
+    let Some(state) = app.try_state::<ShellState>() else {
+        let _ = panel.hide();
         return;
     };
-    let scale = match tray_scale(app) {
-        Ok(scale) => scale,
-        Err(error) => {
-            eprintln!("[qqpet] {error}");
-            return;
+    if record_blur {
+        if let Ok(mut hidden_at) = state.popover_hidden_at.lock() {
+            *hidden_at = Some(Instant::now());
         }
-    };
-    if let Err(error) = position_panel(&panel, rect, scale) {
-        eprintln!("[qqpet] {error}");
+    } else if let Ok(mut hidden_at) = state.popover_hidden_at.lock() {
+        *hidden_at = None;
+    }
+    if state.popover_hiding.swap(true, AtomicOrdering::SeqCst) {
         return;
     }
-    let _ = panel.show();
-    let _ = panel.set_focus();
+    let gen = state.popover_anim_gen.fetch_add(1, AtomicOrdering::SeqCst) + 1;
+    let app = app.clone();
+    std::thread::spawn(move || {
+        let step_ms = (POPOVER_FADE_OUT_MS / u64::from(POPOVER_FADE_STEPS)).max(8);
+        for step in 1..=POPOVER_FADE_STEPS {
+            std::thread::sleep(Duration::from_millis(step_ms));
+            let active = app
+                .try_state::<ShellState>()
+                .is_some_and(|state| state.popover_anim_gen.load(AtomicOrdering::SeqCst) == gen);
+            if !active {
+                return;
+            }
+            let t = f64::from(step) / f64::from(POPOVER_FADE_STEPS);
+            let alpha = (1.0 - t) * (1.0 - t);
+            let handle = app.clone();
+            let panel_step = panel.clone();
+            let is_last = step == POPOVER_FADE_STEPS;
+            let _ = app.run_on_main_thread(move || {
+                let Some(state) = handle.try_state::<ShellState>() else {
+                    return;
+                };
+                if state.popover_anim_gen.load(AtomicOrdering::SeqCst) != gen {
+                    return;
+                }
+                if is_last {
+                    set_window_alpha(&panel_step, 0.0);
+                    let _ = panel_step.hide();
+                    set_window_alpha(&panel_step, 1.0);
+                    state.popover_hiding.store(false, AtomicOrdering::SeqCst);
+                } else {
+                    set_window_alpha(&panel_step, alpha);
+                }
+            });
+        }
+    });
+}
+
+fn show_panel_window(app: &tauri::AppHandle, panel: WebviewWindow, rect: Option<tauri::Rect>) {
+    let gen = app.try_state::<ShellState>().map(|state| {
+        state.popover_hiding.store(false, AtomicOrdering::SeqCst);
+        state.popover_anim_gen.fetch_add(1, AtomicOrdering::SeqCst) + 1
+    });
+    let handle = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        let layout = match position_panel(&handle, &panel, rect) {
+            Ok(layout) => layout,
+            Err(error) => {
+                eprintln!("[qqpet] {error}");
+                return;
+            }
+        };
+        if let Some(state) = handle.try_state::<ShellState>() {
+            if let Ok(mut saved) = state.popover_layout.lock() {
+                *saved = Some(layout);
+            }
+        }
+        #[cfg(target_os = "macos")]
+        apply_macos_popover_shape(&panel, layout);
+        sync_popover_chrome(&panel, layout);
+        set_window_alpha(&panel, 0.0);
+        let _ = panel.show();
+        let _ = panel.set_focus();
+        let Some(gen) = gen else {
+            set_window_alpha(&panel, 1.0);
+            return;
+        };
+        let fade_app = handle.clone();
+        let fade_panel = panel.clone();
+        std::thread::spawn(move || {
+            let steps = 6u32;
+            let step_ms = (POPOVER_FADE_IN_MS / u64::from(steps)).max(8);
+            for step in 1..=steps {
+                std::thread::sleep(Duration::from_millis(step_ms));
+                let active = fade_app.try_state::<ShellState>().is_some_and(|state| {
+                    state.popover_anim_gen.load(AtomicOrdering::SeqCst) == gen
+                });
+                if !active {
+                    return;
+                }
+                let t = f64::from(step) / f64::from(steps);
+                let alpha = 1.0 - (1.0 - t) * (1.0 - t);
+                let h = fade_app.clone();
+                let p = fade_panel.clone();
+                let _ = fade_app.run_on_main_thread(move || {
+                    if h.try_state::<ShellState>().is_some_and(|state| {
+                        state.popover_anim_gen.load(AtomicOrdering::SeqCst) == gen
+                    }) {
+                        set_window_alpha(&p, alpha);
+                    }
+                });
+            }
+        });
+    });
+}
+
+async fn open_tray_dashboard(
+    app: &tauri::AppHandle,
+    rect: Option<tauri::Rect>,
+) -> Result<(), String> {
+    let state = app
+        .try_state::<ShellState>()
+        .ok_or_else(|| "应用状态未初始化".to_owned())?;
+    let _opening = state.open_lock.lock().await;
+    let server = state_server(app).ok_or_else(|| "应用状态未初始化".to_owned())?;
+    let check = prepare_server(app, &server).await?;
+    if !check.ok {
+        return Err(check.message);
+    }
+    let session = desktop_session(app, &server).await?;
+    let panel = ensure_tray_dashboard(app, &server, &session)?;
+    show_panel_window(app, panel, rect);
+    Ok(())
+}
+
+fn toggle_panel(app: &tauri::AppHandle, rect: Option<tauri::Rect>) {
+    if let Some(panel) = app.get_webview_window(PANEL_LABEL) {
+        let hiding = app
+            .try_state::<ShellState>()
+            .is_some_and(|state| state.popover_hiding.load(AtomicOrdering::SeqCst));
+        if hiding {
+            if let Some(state) = app.try_state::<ShellState>() {
+                if let Ok(mut hidden_at) = state.popover_hidden_at.lock() {
+                    if hidden_at
+                        .take()
+                        .is_some_and(|at| at.elapsed() < POPOVER_REOPEN_GUARD)
+                    {
+                        return;
+                    }
+                }
+            }
+        } else if panel.is_visible().unwrap_or(false) {
+            hide_panel_animated(app, panel, false);
+            return;
+        }
+        // Guard against blur-hide + tray-click firing back-to-back when the user
+        // clicks the tray icon to dismiss an already-open popover.
+        if let Some(state) = app.try_state::<ShellState>() {
+            if let Ok(mut hidden_at) = state.popover_hidden_at.lock() {
+                if hidden_at
+                    .take()
+                    .is_some_and(|at| at.elapsed() < POPOVER_REOPEN_GUARD)
+                {
+                    return;
+                }
+            }
+        }
+        let ready = state_server(app)
+            .and_then(|server| base_url(&server).ok())
+            .is_some_and(|base| {
+                panel
+                    .url()
+                    .ok()
+                    .is_some_and(|current| same_origin(&current, &base))
+            });
+        if ready {
+            show_panel_window(app, panel, rect);
+            return;
+        }
+    }
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        if let Err(error) = open_tray_dashboard(&app, rect).await {
+            eprintln!("[qqpet] {error}");
+        }
+    });
 }
 
 async fn open_local_dashboard(
@@ -2118,13 +2612,6 @@ fn check_http(server: &str) -> CheckResult {
     }
 }
 
-#[derive(Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
-struct PanelSnapshot {
-    paused: bool,
-    data: serde_json::Value,
-}
-
 fn request_json(
     server: &str,
     method: &str,
@@ -2267,94 +2754,10 @@ fn install_session(
 }
 
 #[tauri::command]
-async fn panel_snapshot(app: tauri::AppHandle) -> Result<PanelSnapshot, String> {
-    let server = state_server(&app).unwrap_or_else(|| DEFAULT_SERVER.to_owned());
-    let normalized = normalize_server(&server)?;
-    local_backend_url(&normalized)?;
-    let data = tauri::async_runtime::spawn_blocking(move || {
-        ensure_dashboard_running(&app, &normalized)?;
-        let control = local_control_token(&app)?;
-        let data = request_json(&normalized, "GET", "/api/data", None, Some(&control))?;
-        let paused = request_json(
-            &normalized,
-            "GET",
-            "/api/runner/pause",
-            None,
-            Some(&control),
-        )
-        .ok()
-        .and_then(|value| value.get("paused").and_then(|v| v.as_bool()))
-        .unwrap_or(false);
-        Ok::<_, String>(PanelSnapshot { paused, data })
-    })
-    .await
-    .map_err(|error| format!("读取状态失败：{error}"))??;
-    Ok(data)
-}
-
-async fn panel_runner_action(
-    app: tauri::AppHandle,
-    action: &'static str,
-) -> Result<serde_json::Value, String> {
-    let server = state_server(&app).unwrap_or_else(|| DEFAULT_SERVER.to_owned());
-    let normalized = normalize_server(&server)?;
-    local_backend_url(&normalized)?;
-    tauri::async_runtime::spawn_blocking(move || {
-        ensure_dashboard_running(&app, &normalized)?;
-        let control = local_control_token(&app)?;
-        request_json(
-            &normalized,
-            "POST",
-            &format!("/api/runner/{action}"),
-            None,
-            Some(&control),
-        )
-    })
-    .await
-    .map_err(|error| format!("控制托管失败：{error}"))?
-}
-
-#[tauri::command]
-async fn panel_start_runner(app: tauri::AppHandle) -> Result<serde_json::Value, String> {
-    panel_runner_action(app, "start").await
-}
-
-#[tauri::command]
-async fn panel_stop_runner(app: tauri::AppHandle) -> Result<serde_json::Value, String> {
-    panel_runner_action(app, "stop").await
-}
-
-#[tauri::command]
-async fn panel_pause_runner(app: tauri::AppHandle) -> Result<serde_json::Value, String> {
-    panel_runner_action(app, "pause").await
-}
-
-#[tauri::command]
-async fn panel_resume_runner(app: tauri::AppHandle) -> Result<serde_json::Value, String> {
-    panel_runner_action(app, "resume").await
-}
-
-#[tauri::command]
-fn panel_open_dashboard(app: tauri::AppHandle) {
-    show_dashboard_from_panel(&app, None);
-}
-
-#[tauri::command]
-fn panel_open_settings(app: tauri::AppHandle) {
-    show_dashboard_from_panel(&app, Some("tab=set"));
-}
-
-#[tauri::command]
 fn panel_hide(app: tauri::AppHandle) {
     if let Some(panel) = app.get_webview_window(PANEL_LABEL) {
-        let _ = panel.hide();
+        hide_panel_animated(&app, panel, false);
     }
-}
-
-#[tauri::command]
-fn panel_quit(app: tauri::AppHandle) -> Result<(), String> {
-    request_app_exit(&app);
-    Ok(())
 }
 
 #[tauri::command]
@@ -2441,12 +2844,16 @@ fn main() {
                 dashboard_child: Mutex::new(None),
                 exit_requested: Mutex::new(false),
                 primary_window: Mutex::new(PrimaryWindowIntent::default()),
+                popover_hidden_at: Mutex::new(None),
+                popover_layout: Mutex::new(None),
+                popover_anim_gen: AtomicU64::new(0),
+                popover_hiding: AtomicBool::new(false),
                 backend_verified: Mutex::new(false),
                 update: UpdateState::new(app.package_info().version.to_string()),
             });
             start_update_bridge(app.handle().clone());
-            let toggle = MenuItem::with_id(app, "toggle", "打开状态面板", true, None::<&str>)?;
-            let open = MenuItem::with_id(app, "open", "打开主界面", true, None::<&str>)?;
+            let toggle = MenuItem::with_id(app, "toggle", "显示/隐藏托盘界面", true, None::<&str>)?;
+            let open = MenuItem::with_id(app, "open", "打开独立窗口", true, None::<&str>)?;
             let separator = PredefinedMenuItem::separator(app)?;
             let quit = MenuItem::with_id(
                 app,
@@ -2471,9 +2878,6 @@ fn main() {
                 })
                 .build(app)?;
             let _ = tray.set_visible(true);
-            if let Err(error) = ensure_panel(app.handle()) {
-                eprintln!("[qqpet] {error}");
-            }
             request_dashboard(app.handle(), None, true);
             Ok(())
         })
@@ -2482,6 +2886,18 @@ fn main() {
                 && payload.event() == tauri::webview::PageLoadEvent::Finished
             {
                 sync_window_chrome(webview.app_handle(), webview.label());
+            }
+            if webview.label() == PANEL_LABEL
+                && payload.event() == tauri::webview::PageLoadEvent::Finished
+            {
+                if let Some(layout) = webview
+                    .try_state::<ShellState>()
+                    .and_then(|state| state.popover_layout.lock().ok().and_then(|guard| *guard))
+                {
+                    if let Some(panel) = webview.app_handle().get_webview_window(PANEL_LABEL) {
+                        sync_popover_chrome(&panel, layout);
+                    }
+                }
             }
             if webview.label() == LAUNCHER_LABEL
                 && payload.event() == tauri::webview::PageLoadEvent::Finished
@@ -2514,10 +2930,16 @@ fn main() {
             }
             WindowEvent::CloseRequested { api, .. } if window.label() == PANEL_LABEL => {
                 api.prevent_close();
-                let _ = window.hide();
+                if let Some(panel) = window.app_handle().get_webview_window(PANEL_LABEL) {
+                    hide_panel_animated(window.app_handle(), panel, false);
+                }
             }
             WindowEvent::Focused(false) if window.label() == PANEL_LABEL => {
-                let _ = window.hide();
+                if window.is_visible().unwrap_or(false) {
+                    if let Some(panel) = window.app_handle().get_webview_window(PANEL_LABEL) {
+                        hide_panel_animated(window.app_handle(), panel, true);
+                    }
+                }
             }
             WindowEvent::Resized(_)
                 if matches!(window.label(), DASHBOARD_LABEL | LAUNCHER_LABEL) =>
@@ -2529,15 +2951,7 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             get_startup_status,
             retry_startup,
-            panel_snapshot,
-            panel_start_runner,
-            panel_stop_runner,
-            panel_pause_runner,
-            panel_resume_runner,
-            panel_open_dashboard,
-            panel_open_settings,
             panel_hide,
-            panel_quit,
             panel_update_status,
             panel_update_check,
             panel_update_install,
@@ -2701,6 +3115,64 @@ mod tests {
             &right_origin,
             &size,
         ));
+    }
+
+    #[test]
+    fn popover_bounds_anchor_below_macos_menubar_and_clamp_to_work_area() {
+        let work = (0.0, 25.0, 1440.0, 875.0);
+        // Tray icon near top-right of macOS menu bar
+        let right = popover_bounds((1320.0, 0.0, 24.0, 25.0), work);
+        assert_eq!((right.width, right.height), (430.0, 770.0));
+        assert_eq!(right.x, 998.0); // clamped to 1440 - 12 - 430
+        assert_eq!(right.y, 27.0); // arrow tip 2px below menu bar (work_y 25 + 2)
+        assert!(right.arrow_top);
+        assert_eq!(right.arrow_x, 334.0); // points straight at icon center 1332 - 998
+
+        // Centered tray icon drops cleanly right under the menu bar
+        let center = popover_bounds((700.0, 4.0, 24.0, 25.0), work);
+        assert_eq!((center.width, center.height), (430.0, 770.0));
+        assert_eq!(center.x, 497.0);
+        assert_eq!(center.y, 31.0);
+        assert!(center.arrow_top);
+        assert_eq!(center.arrow_x, 215.0); // dead center of popover
+    }
+
+    #[test]
+    fn popover_bounds_anchor_above_windows_taskbar_and_fit_short_screens() {
+        let work = (0.0, 0.0, 1366.0, 728.0);
+        // Tray icon on bottom-right Windows taskbar
+        let short = popover_bounds((1260.0, 734.0, 24.0, 24.0), work);
+        assert_eq!((short.width, short.height), (430.0, 714.0)); // 728 - 14
+        assert_eq!(short.x, 924.0); // 1366 - 12 - 430
+        assert_eq!(short.y, 12.0); // arrow tip 2px above taskbar
+        assert!(!short.arrow_top);
+        assert_eq!(short.arrow_x, 348.0); // points straight at icon center 1272 - 924
+
+        // Taller 1080p Windows screen
+        let tall_work = (0.0, 0.0, 1920.0, 1040.0);
+        let tall = popover_bounds((1780.0, 1048.0, 24.0, 24.0), tall_work);
+        assert_eq!((tall.width, tall.height), (430.0, 770.0));
+        assert_eq!(tall.x, 1478.0);
+        assert_eq!(tall.y, 268.0); // 1040 - 2 - 770 (arrow tip 2px above taskbar)
+        assert!(!tall.arrow_top);
+        assert_eq!(tall.arrow_x, 314.0);
+    }
+
+    #[test]
+    fn popover_fallback_bounds_pin_to_top_right_or_bottom_right() {
+        let work = (0.0, 25.0, 1440.0, 875.0);
+        let mac = popover_fallback_bounds(work, false);
+        assert_eq!(
+            (mac.x, mac.y, mac.width, mac.height),
+            (998.0, 27.0, 430.0, 770.0)
+        );
+        assert!(mac.arrow_top);
+        let win = popover_fallback_bounds(work, true);
+        assert_eq!(
+            (win.x, win.y, win.width, win.height),
+            (998.0, 128.0, 430.0, 770.0)
+        );
+        assert!(!win.arrow_top);
     }
 
     #[test]

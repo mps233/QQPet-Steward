@@ -1,0 +1,4 @@
+[[permission]]
+identifier = "popover"
+description = "Hide the tray dashboard popover on Escape."
+commands.allow = ["panel_hide"]

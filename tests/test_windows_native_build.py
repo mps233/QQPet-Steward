@@ -43,7 +43,7 @@ def native_inputs(tmp_path, monkeypatch):
     monkeypatch.delenv("CARGO_TARGET_DIR", raising=False)
     for relative in (
         "desktop/macos/Cargo.toml", "desktop/macos/Cargo.lock",
-        "desktop/macos/app/index.html", "desktop/macos/app/panel.html",
+        "desktop/macos/app/index.html", "desktop/macos/app/popover-chrome.js",
         "desktop/macos/node_modules/@tauri-apps/cli/tauri.js", "web/dist/index.html",
     ):
         write(root / relative)
