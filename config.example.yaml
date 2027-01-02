@@ -41,7 +41,8 @@ school:
   # 各学院分钟数不同（初级10/30、中级20/60、高级30/90、进修45/135），实际时长选课后自动从面板读取并结算
   duration: "短课"
   # 选课策略：收益优先（推荐：同档优先紫边隐藏职业高收益课，未解锁自动退回普通课） /
-  #           结课图鉴优先（先把同档未结课逐门上满拿结课证书，全结课后再重修高收益课）
+  #           结课图鉴优先（先把当前阶段同档未结课逐门上满拿结课证书，全结课后再重修高收益课） /
+  #           跨学园补图鉴（从初级1年级起跨学园/跨年级自动切换三属性与长短课补齐未结课证书，全满回最高学园收益优先）
   strategy: "收益优先"
   # 每天学习次数上限，0 为不限；进度按天持久化，中途停止后重跑会接着计数
   times_per_day: 0
@@ -212,6 +213,26 @@ daily_share:
   # 分享对象（QQ 好友昵称/备注、群聊名或「我的电脑」；留空时自动复用 gift_bag.share_target）
   share_target: ""
 
+newyear_event:
+  # 「新年圆梦 · 好事发生」元旦限时活动（2027-01-01 ~ 2027-01-08，主页面右侧「元旦活动」入口）
+  enabled: true
+  # 巡检间隔（秒）：每 30 分钟进活动页领每日任务星币/签到分享/阶段礼盒；活动结束后自动跳过
+  interval_seconds: 1800
+  # 签到分享：每日签到（+5元气）+ 每日首次分享（+5元气）+ 领取已解锁的元气档位奖励
+  checkin_share: true
+  # 分享对象（QQ 好友/群聊/我的电脑；留空自动复用 daily_share / gift_bag 分享对象）
+  share_target: ""
+  # 每日任务：轮播领取已完成的每日任务星币奖励
+  claim_daily_tasks: true
+  # 每日任务优先完成：有未完成的上课/打工每日任务（如累计上课 4 次）时临时优先调度，完成后恢复正常顺序
+  complete_daily_tasks: true
+  # 7日限定课程：宠物空闲时优先自动去上当天已解锁的「新年好事」30 分钟限定课
+  auto_course: true
+  # 7日小事礼盒：自动领取第 3 日好礼（元气滤镜面饰）与 7/7 圆梦礼盒（绵羊抱抱帽+50星币）
+  claim_milestone: true
+  # 好运商城自动抽奖：当日「参与 2 次抽奖」未完成且星币 >= 198 时连抽 2 次拿 40 星币返利（仅用星币、绝不用钻石）；当日完成后攒币留给次日，活动最后一天清完余币
+  auto_draw: true
+
 items:
   # 学习/打工时用道具：上课、打工开始时，在出门页「正在学习/正在打工」卡片上
   # 点 + 打开道具面板，用掉 1 个（游戏默认推荐的那个）。
@@ -246,10 +267,10 @@ runner:
   engine: task_queue
 
 # 任务调度：顺序（> 分隔，越靠前越优先，不在 order 里的任务不调度）+ 每任务调度设置
-# 可选任务名：care(护理) daily_gift(每日福利) gift_bag(福袋) adventure(冒险)
-#   visit(踩踩) touch(摸摸) pk(PK) school(学习) work(打工)
+# 可选任务名：care(护理) daily_gift(每日福利) newyear_event(好事发生) gift_bag(福袋)
+#   adventure(冒险) visit(踩踩) touch(摸摸) pk(PK) school(学习) work(打工)
 tasks:
-  order: daily_gift>care>gift_bag>visit>touch>pk>school>work>adventure
+  order: daily_gift>newyear_event>care>gift_bag>visit>touch>pk>school>work>adventure
   # 主任务组（冒险/学习/打工互斥，不能同时做）组内优先级：
   # > 分隔，越靠前越优先；没列出的主任务按默认顺序兜底排最后。
   # 注意：这里只是"逐个检查的顺序"，任务还要自身条件满足才会执行
@@ -279,6 +300,14 @@ tasks:
     enabled: true
     trigger: daily
     daily_times: ["00:05"]
+    enabled_time_range: 00:00:00-23:59:59
+    success_interval: 60
+  # 新年圆梦 · 好事发生（2027-01-01 ~ 2027-01-08 限时活动）：签到分享、每日任务领星币、
+  # 7 日限定课程与阶段礼盒领取；活动结束后入口消失会自动跳过，巡检间隔由 newyear_event.interval_seconds 控制
+  newyear_event:
+    enabled: true
+    trigger: interval
+    interval_seconds: 60
     enabled_time_range: 00:00:00-23:59:59
     success_interval: 60
   adventure:

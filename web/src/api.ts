@@ -193,6 +193,7 @@ export interface ConfigSnapshot {
 export const TASK_NAME: Record<string, string> = {
   care: '护理',
   daily_gift: '每日福利',
+  newyear_event: '好事发生',
   school: '学习',
   gift_bag: '福袋',
   adventure: '冒险',
@@ -206,6 +207,7 @@ export const TASK_NAME: Record<string, string> = {
 export const TASK_GROUP: Record<string, '循环' | '每日' | '主线'> = {
   care: '循环',
   daily_gift: '每日',
+  newyear_event: '循环',
   gift_bag: '循环',
   visit: '每日',
   touch: '每日',

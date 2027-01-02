@@ -321,6 +321,188 @@ class TestV2SchoolHelpers:
         assert state['selected'][2] == '多层梦境编织'
         assert saved == {'dur': '90分钟', 'course': '多层梦境编织', 'done': False}
 
+    def test_parse_v2_grade_dropdown_and_trigger(self):
+        """黑板下拉触发区定位与下拉面板已解锁/带锁格子解析。"""
+        import xml.etree.ElementTree as ET
+        xml = """
+        <hierarchy>
+          <node class="android.widget.FrameLayout" bounds="[0,0][1080,2412]">
+            <node class="android.widget.FrameLayout" bounds="[189,266][891,482]">
+              <node class="android.widget.ImageView" bounds="[189,266][891,482]" />
+              <node class="android.widget.ImageView" bounds="[360,336][563,406]" />
+              <node class="android.widget.ImageView" bounds="[574,315][650,428]" />
+              <node class="android.widget.ImageView" bounds="[660,342][719,401]" />
+            </node>
+            <node class="android.widget.FrameLayout" bounds="[0,0][1080,2412]">
+              <node class="android.widget.Button" content-desc="返回" bounds="[0,0][1080,2412]" />
+              <node class="android.widget.FrameLayout" bounds="[65,471][1015,1000]">
+                <node class="android.widget.FrameLayout" bounds="[405,514][675,617]">
+                  <node class="android.widget.FrameLayout" bounds="[473,543][608,587]" />
+                </node>
+                <node class="android.widget.FrameLayout" bounds="[108,514][378,617]">
+                  <node class="android.widget.FrameLayout" bounds="[180,543][305,587]" />
+                </node>
+                <node class="android.widget.FrameLayout" bounds="[108,644][378,747]">
+                  <node class="android.widget.FrameLayout" bounds="[140,673][303,717]" />
+                  <node class="android.widget.ImageView" bounds="[303,676][346,714]" />
+                </node>
+              </node>
+            </node>
+          </node>
+        </hierarchy>
+        """
+        src = type('Src', (), {'root': ET.fromstring(xml)})()
+        assert school._find_v2_grade_dropdown_trigger(src, 1080, 2412) == (689, 371)
+        items = school._parse_v2_grade_dropdown(src, 1080, 2412)
+        assert len(items) == 3
+        assert [it['idx'] for it in items] == [0, 1, 2]
+        assert [it['locked'] for it in items] == [False, False, True]
+        assert items[0]['center'] == (243, 565)
+        assert items[1]['center'] == (540, 565)
+
+    def test_choose_best_v2_catalog_course(self):
+        """跨学园补图鉴：过滤已结课与锁课，最短课时优先、靠前优先。"""
+        cands = [
+            {'idx': 0, 'mins': 10, 'completed': True, 'locked': False, 'name': '已结短课'},
+            {'idx': 1, 'mins': 10, 'completed': False, 'locked': True, 'name': '锁定短课'},
+            {'idx': 2, 'mins': 30, 'completed': False, 'locked': False, 'name': '未结长课'},
+            {'idx': 3, 'mins': 10, 'completed': False, 'locked': False, 'name': '未结短课'},
+        ]
+        best = school.choose_best_v2_catalog_course(cands)
+        assert best is not None and best['name'] == '未结短课'
+        # 全结课或锁定 -> None
+        done_only = [
+            {'idx': 0, 'mins': 10, 'completed': True, 'locked': False, 'name': 'A'},
+            {'idx': 1, 'mins': 30, 'completed': False, 'locked': True, 'name': 'B'},
+        ]
+        assert school.choose_best_v2_catalog_course(done_only) is None
+
+    def test_cross_catalog_advances_grade_and_caches_completed(self, monkeypatch):
+        """跨学园补图鉴：初级1年级全结课记入缓存，自动切到2年级并在力量页签选中未结课。"""
+        s = school.SchoolScenario.__new__(school.SchoolScenario)
+        s.attribute = '魅力'
+        s.duration = '短课'
+        s.strategy = school.STRATEGY_CROSS_CATALOG
+        s._stage = '初级学园'
+        s._session_kind = '短课'
+        s._detected_duration = None
+        s.dev = type('Dev', (), {'hierarchy': lambda self: None})()
+        s.screen = lambda: __import__('numpy').zeros((2412, 1080, 3), dtype='uint8')
+        s.handle_low_stat_dialog = lambda: None
+        s._v2_card_is_locked = lambda screen=None, source=None: False
+        monkeypatch.setattr(school.time, 'sleep', lambda _: None)
+
+        # 初级学园 2 个年级：0(1年级全结课), 1(2年级力量页签有未结课)
+        state = {'grade': 0, 'tab': '智力', 'card': 0}
+        dd = [
+            {'idx': 0, 'bounds': (100, 514, 370, 617), 'center': (235, 565), 'locked': False},
+            {'idx': 1, 'bounds': (400, 514, 670, 617), 'center': (535, 565), 'locked': False},
+        ]
+        s._open_v2_grade_dropdown = lambda source=None: dd
+        s._close_v2_grade_dropdown = lambda: None
+        tab_pos = {'智力': (200, 780), '力量': (500, 780), '魅力': (800, 780)}
+        s.see = lambda name, *a, **kw: tab_pos.get(name.replace('school_tab_', '')) if name.startswith('school_tab_') else None
+        card_bounds = [(100, 900, 350, 1300), (400, 900, 650, 1300)]
+        s._v2_course_cards = lambda src: card_bounds
+
+        def _click(x, y):
+            for it in dd:
+                if (x, y) == it['center']:
+                    state['grade'] = it['idx']
+                    return
+            for attr, pos in tab_pos.items():
+                if (x, y) == pos:
+                    state['tab'] = attr
+                    return
+            for idx, (x1, y1, x2, y2) in enumerate(card_bounds):
+                if x1 <= x <= x2 and y1 <= y <= y2:
+                    state['card'] = idx
+                    return
+        s.click = _click
+
+        catalog_data = {
+            (0, '智力'): [(10, True, '智1A', 2), (30, True, '智1B', 5)],
+            (0, '力量'): [(10, True, '力1A', 2), (30, True, '力1B', 5)],
+            (0, '魅力'): [(10, True, '魅1A', 2), (30, True, '魅1B', 5)],
+            (1, '智力'): [(10, True, '智2A', 3), (30, True, '智2B', 6)],
+            (1, '力量'): [(10, True, '力2A', 3), (30, False, '力2长未结', 6)],
+            (1, '魅力'): [(10, False, '魅2A', 3), (30, False, '魅2B', 6)],
+        }
+        s._read_v2_bottom_detail = lambda screen=None, source=None: catalog_data[(state['grade'], state['tab'])][state['card']]
+        saved = {}
+        monkeypatch.setattr(school, 'set_current_school', lambda st: saved.update(stage=st))
+        monkeypatch.setattr(school, 'set_current_school_duration', lambda d: saved.update(dur=d))
+        monkeypatch.setattr(school, 'set_current_school_course', lambda n, a, k, c: saved.update(
+            course=n, attr=a, kind=k, done=c))
+
+        s._select_course_v2(source=None)
+        assert state == {'grade': 1, 'tab': '力量', 'card': 1}
+        assert saved == {
+            'stage': '初级学园', 'dur': '30分钟',
+            'course': '力2长未结', 'attr': '力量', 'kind': '长课', 'done': False,
+        }
+        cache = school.load_catalog_done()
+        assert cache['done_grades']['初级学园'] == [0]
+        assert cache['done_academies'] == []
+
+    def test_cross_catalog_marks_done_academy_and_falls_back_to_highest(self, monkeypatch):
+        """全部学园所有已解锁年级均已结课时：低学园写进 done_academies，最终回最高学园走收益优先。"""
+        s = school.SchoolScenario.__new__(school.SchoolScenario)
+        s.attribute = '魅力'
+        s.duration = '短课'
+        s.strategy = school.STRATEGY_CROSS_CATALOG
+        s._stage = '初级学园'
+        s._session_kind = '短课'
+        s._detected_duration = None
+        s.dev = type('Dev', (), {'hierarchy': lambda self: None})()
+        s.screen = lambda: __import__('numpy').zeros((2412, 1080, 3), dtype='uint8')
+        s.handle_low_stat_dialog = lambda: None
+        s._close_v2_grade_dropdown = lambda: None
+        s.click = lambda x, y: None
+        monkeypatch.setattr(school.time, 'sleep', lambda _: None)
+
+        entered = []
+        s._return_to_school_map = lambda: True
+        def _enter_by_desc(desc, name, source=None):
+            entered.append(name)
+            s._stage = name
+            return True
+        s._enter_academy_by_desc = _enter_by_desc
+        # 初级/中级/高级无锁（全毕业），进修带 1 个未解锁锁阶段
+        def _open_dd(source=None):
+            if s._stage == '进修学院':
+                return [
+                    {'idx': 0, 'bounds': (0, 0, 10, 10), 'center': (5, 5), 'locked': False},
+                    {'idx': 1, 'bounds': (0, 0, 10, 10), 'center': (5, 5), 'locked': True},
+                ]
+            return [{'idx': 0, 'bounds': (0, 0, 10, 10), 'center': (5, 5), 'locked': False}]
+        s._open_v2_grade_dropdown = _open_dd
+        s._scan_v2_grade_all_tabs = lambda ac, gi: (False, True)
+
+        fallback_called = []
+        s._enter_highest_academy = lambda source=None: (entered.append('HIGHEST') or True)
+        orig_sel = school.SchoolScenario._select_course_v2
+        def _spy_sel(self, source=None, override_strategy=None):
+            if override_strategy is not None:
+                fallback_called.append(override_strategy)
+                return
+            return orig_sel(self, source=source, override_strategy=override_strategy)
+        monkeypatch.setattr(school.SchoolScenario, '_select_course_v2', _spy_sel)
+
+        s._select_course_v2(source=None)
+        assert fallback_called == [school.STRATEGY_REWARD]
+        assert entered == ['中级学园', '高级学园', '进修学院', 'HIGHEST']
+        cache = school.load_catalog_done()
+        # 初级/中级/高级无锁阶段 → 标记 done_academies；进修还有带锁阶段 → 不标 done_academies
+        assert set(cache['done_academies']) == {'初级学园', '中级学园', '高级学园'}
+        assert cache['done_grades']['进修学院'] == [0]
+
+    def test_settings_and_tg_bot_accept_cross_catalog_strategy(self):
+        from src import settings, tg_bot
+        ok, val = settings.validate_field('school.strategy', '跨学园补图鉴')
+        assert ok is True and val == '跨学园补图鉴'
+        assert '跨学园补图鉴' in tg_bot.OPTIONS['school_strategy']
+
 
 class TestV2WorkCommission:
     """新版职业小屋 2×2 随机委托选卡与地点确认。"""

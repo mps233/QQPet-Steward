@@ -26,10 +26,12 @@
       python scenarios/school.py --times 5  （覆盖配置的每天学习次数，0 为不限）
 """
 
+import json
 import os
 import re
 import sys
 import time
+from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
@@ -88,11 +90,165 @@ ATTRIBUTE_CHOICES = ('力量', '智力', '魅力')
 # 新版学园选课策略：
 # - 收益优先：同档内优先选单次奖励最高的课（如紫边隐藏职业专属课，属性/学分高 20%~25%）；
 #   未解锁隐藏职业时普通课奖励相同，自动按“未结课优先 → 卡0进阶重修”执行。
-# - 结课图鉴优先：先把同档所有未结课逐门上满拿结课证书（未结课里优先高收益专属课），
+# - 结课图鉴优先：先把当前阶段同档所有未结课逐门上满拿结课证书（未结课里优先高收益专属课），
 #   全结课后再重修最高收益的课。
+# - 跨学园补图鉴：从低到高（初级1年级→中级→高级→进修）自动跨学园、跨年级、跨三属性与长短课
+#   逐门补齐全部未结课证书；全补完后自动回最高已解锁学园按「收益优先」上课。
 STRATEGY_REWARD = '收益优先'
 STRATEGY_CATALOG = '结课图鉴优先'
-STRATEGY_CHOICES = (STRATEGY_REWARD, STRATEGY_CATALOG)
+STRATEGY_CROSS_CATALOG = '跨学园补图鉴'
+STRATEGY_CHOICES = (STRATEGY_REWARD, STRATEGY_CATALOG, STRATEGY_CROSS_CATALOG)
+V2_TAB_ORDER = ('智力', '力量', '魅力')
+SCHOOL_CATALOG_DONE_FILE = Path(SCHOOL_PROGRESS_FILE).parent / 'school_catalog_done.json'
+
+
+def _parse_bounds_str(bounds: str | None) -> tuple[int, int, int, int] | None:
+    m = re.match(r'\[(\d+),(\d+)\]\[(\d+),(\d+)\]', bounds or '')
+    if not m:
+        return None
+    return int(m.group(1)), int(m.group(2)), int(m.group(3)), int(m.group(4))
+
+
+def load_catalog_done() -> dict:
+    """读取跨学园补图鉴已完成缓存（runs/school_catalog_done.json）。"""
+    empty = {'done_grades': {}, 'done_academies': []}
+    try:
+        if not SCHOOL_CATALOG_DONE_FILE.exists():
+            return empty
+        raw = json.loads(SCHOOL_CATALOG_DONE_FILE.read_text(encoding='utf-8'))
+        if not isinstance(raw, dict):
+            return empty
+        dg_raw = raw.get('done_grades')
+        done_grades: dict[str, list[int]] = {}
+        if isinstance(dg_raw, dict):
+            for k, v in dg_raw.items():
+                if isinstance(k, str) and isinstance(v, list):
+                    done_grades[k] = sorted({int(i) for i in v if isinstance(i, int) or str(i).isdigit()})
+        da_raw = raw.get('done_academies')
+        done_academies = [str(x) for x in da_raw if isinstance(x, str)] if isinstance(da_raw, list) else []
+        return {'done_grades': done_grades, 'done_academies': done_academies}
+    except Exception:
+        return empty
+
+
+def save_catalog_done(state: dict) -> None:
+    """原子写入跨学园补图鉴已完成缓存。"""
+    SCHOOL_CATALOG_DONE_FILE.parent.mkdir(parents=True, exist_ok=True)
+    tmp = SCHOOL_CATALOG_DONE_FILE.with_suffix('.json.tmp')
+    tmp.write_text(json.dumps(state, ensure_ascii=False, indent=2), encoding='utf-8')
+    os.replace(tmp, SCHOOL_CATALOG_DONE_FILE)
+
+
+def mark_catalog_grade_done(stage: str, grade_idx: int) -> None:
+    state = load_catalog_done()
+    cur = set(state['done_grades'].get(stage, []))
+    if grade_idx in cur:
+        return
+    cur.add(grade_idx)
+    state['done_grades'][stage] = sorted(cur)
+    save_catalog_done(state)
+
+
+def mark_catalog_academy_done(stage: str) -> None:
+    state = load_catalog_done()
+    if stage in state['done_academies']:
+        return
+    state['done_academies'].append(stage)
+    save_catalog_done(state)
+
+
+def choose_best_v2_catalog_course(candidates: list[dict]) -> dict | None:
+    """跨学园补图鉴选课：忽略短/长档限制，挑未结课且未锁的最短课时（靠前优先）。"""
+    avail = [c for c in candidates if not c.get('completed') and not c.get('locked')]
+    if not avail:
+        return None
+    return min(
+        avail,
+        key=lambda c: (
+            c['mins'] if c.get('mins') is not None else 9999,
+            c.get('idx', 0),
+        ),
+    )
+
+
+def _find_v2_grade_dropdown_trigger(source, screen_w: int, screen_h: int) -> tuple[int, int]:
+    """在选课面板顶部黑板区定位年级/阶段下拉触发按钮坐标（分辨率无关）。"""
+    root = getattr(source, 'root', None)
+    if root is not None:
+        for node in root.iter():
+            b = _parse_bounds_str(node.get('bounds'))
+            if not b:
+                continue
+            x1, y1, x2, y2 = b
+            if (0.10 * screen_w <= x1 <= 0.28 * screen_w
+                    and 0.72 * screen_w <= x2 <= 0.90 * screen_w
+                    and 0.08 * screen_h <= y1 <= 0.16 * screen_h
+                    and 0.16 * screen_h <= y2 <= 0.24 * screen_h):
+                imgs = [c for c in node if (c.get('class') or '').endswith('ImageView')]
+                if len(imgs) >= 3:
+                    # 最后一个 ImageView 通常是标题右侧的圆圈下拉箭头
+                    last_b = _parse_bounds_str(imgs[-1].get('bounds'))
+                    if last_b:
+                        lw, lh = last_b[2] - last_b[0], last_b[3] - last_b[1]
+                        if 0 < lw <= int(screen_w * 0.12) and 0 < lh <= int(screen_h * 0.06):
+                            return (last_b[0] + last_b[2]) // 2, (last_b[1] + last_b[3]) // 2
+                    return (x1 + x2) // 2, (y1 + y2) // 2
+    return int(screen_w * 0.58), int(screen_h * 0.155)
+
+
+def _parse_v2_grade_dropdown(source, screen_w: int, screen_h: int) -> list[dict]:
+    """解析新版学园黑板下拉弹窗里的全部年级/阶段格子。
+
+    实测结构：下拉弹窗打开时，存在一个全屏 Button[content-desc="返回"] 遮罩，
+    紧随其后的同级容器为下拉面板；每个年级格子是一个宽 20%~35%w、高 3%~6%h 的
+    FrameLayout——已解锁格子仅含 1 个文字 FrameLayout，未解锁格子额外含 1 个锁 ImageView。
+    """
+    root = getattr(source, 'root', None)
+    if root is None:
+        return []
+    row_unit = max(40, int(screen_h * 0.025))
+    for parent in root.iter():
+        children = list(parent)
+        mask_idx = None
+        for idx, ch in enumerate(children):
+            if ch.get('content-desc') != '返回':
+                continue
+            mb = _parse_bounds_str(ch.get('bounds'))
+            if mb and (mb[2] - mb[0]) >= int(screen_w * 0.9) and (mb[3] - mb[1]) >= int(screen_h * 0.9):
+                mask_idx = idx
+                break
+        if mask_idx is None:
+            continue
+        for sib in children[mask_idx + 1:]:
+            sb = _parse_bounds_str(sib.get('bounds'))
+            if not sb or (sb[2] - sb[0]) < int(screen_w * 0.6):
+                continue
+            items: list[dict] = []
+            seen_bounds: set[tuple[int, int, int, int]] = set()
+            for node in sib.iter():
+                nb = _parse_bounds_str(node.get('bounds'))
+                if not nb or nb in seen_bounds:
+                    continue
+                x1, y1, x2, y2 = nb
+                nw, nh = x2 - x1, y2 - y1
+                if not (int(screen_w * 0.18) <= nw <= int(screen_w * 0.36)
+                        and int(screen_h * 0.03) <= nh <= int(screen_h * 0.07)):
+                    continue
+                sub = list(node)
+                if 1 <= len(sub) <= 2 and any((c.get('class') or '').endswith('FrameLayout') for c in sub):
+                    locked = any((c.get('class') or '').endswith('ImageView') for c in sub)
+                    seen_bounds.add(nb)
+                    items.append({
+                        'bounds': nb,
+                        'center': ((x1 + x2) // 2, (y1 + y2) // 2),
+                        'locked': locked,
+                    })
+            if items:
+                items.sort(key=lambda it: (it['bounds'][1] // row_unit, it['bounds'][0]))
+                for i, it in enumerate(items):
+                    it['idx'] = i
+                return items
+    return []
 
 
 def choose_best_v2_course(
@@ -150,6 +306,8 @@ ACADEMY_DESCS = (
     ('academy_2', '中级学园'),
     ('academy_1', '初级学园'),
 )
+# 从低到高顺序（跨学园补图鉴用：初级 1 年级 → 中级 → 高级 → 进修）
+ACADEMY_DESCS_ASC = tuple(reversed(ACADEMY_DESCS))
 # 新版学园底部详情栏时长正则：图标后直接跟 "45分钟" / "135分钟" / "1小时"（无"用时:"前缀）
 _V2_DURATION_MIN_RE = re.compile(r'(\d{1,3})\s*分钟')
 _V2_DURATION_HOUR_RE = re.compile(r'(\d+(?:\.\d+)?)\s*小时')
@@ -220,26 +378,73 @@ class SchoolScenario(DeviceScenario):
             and self.see('school_tab_魅力', None, source)
         )
 
+    def _enter_academy_by_desc(self, desc: str, name: str, source=None) -> bool:
+        """在宠物学园地图页点击指定学园建筑，成功进入选课面板返回 True。"""
+        if source is None:
+            source = self.dev.hierarchy()
+        hit = self.dev.find_xpath(f'//*[@content-desc="{desc}"]', source)
+        if not hit:
+            return False
+        log(f'宠物学园地图: 尝试进入「{name}」({desc})')
+        self.click(hit[0], hit[1])
+        time.sleep(1.5)
+        after = self.dev.hierarchy()
+        if self._in_v2_school_panel(after) or self.see('school_start', None, after):
+            log(f'已进入「{name}」选课面板')
+            self._stage = name
+            set_current_school(name)
+            return True
+        return False
+
     def _enter_highest_academy(self, source=None) -> bool:
         """在宠物学园地图页按 进修学院→高级→中级→初级 顺序点进最高已解锁学园。"""
         if source is None:
             source = self.dev.hierarchy()
         for desc, name in ACADEMY_DESCS:
-            hit = self.dev.find_xpath(f'//*[@content-desc="{desc}"]', source)
-            if not hit:
-                continue
-            log(f'宠物学园地图: 尝试进入「{name}」({desc})')
-            self.click(hit[0], hit[1])
-            time.sleep(1.5)
-            after = self.dev.hierarchy()
-            if self._in_v2_school_panel(after) or self.see('school_start', None, after):
-                log(f'已进入「{name}」选课面板')
-                self._stage = name
-                set_current_school(name)
+            if self._enter_academy_by_desc(desc, name, source):
                 return True
             # 若仍停在学园地图说明该学园尚未解锁，继续试下一档
-            source = after
+            source = self.dev.hierarchy()
         return False
+
+    def _enter_first_pending_academy(self, source=None) -> bool:
+        """跨学园补图鉴：在地图页按 初级→中级→高级→进修 跳过已完成学园，进入首个待补学园。"""
+        done_academies = set(load_catalog_done().get('done_academies', []))
+        if source is None:
+            source = self.dev.hierarchy()
+        for desc, name in ACADEMY_DESCS_ASC:
+            if name in done_academies:
+                continue
+            if self._enter_academy_by_desc(desc, name, source):
+                return True
+            source = self.dev.hierarchy()
+        return self._enter_highest_academy(source)
+
+    def _return_to_school_map(self) -> bool:
+        """从学园选课面板返回「宠物学园地图」（含 academy_1..4）。
+
+        实测选课页点一次返回会退到「出门大地图」，需再点 study 进「宠物学园地图」。
+        """
+        for _ in range(5):
+            src = self.dev.hierarchy()
+            if self.see('school_map', None, src) and (
+                self.dev.find_xpath('//*[@content-desc="academy_1"]', src)
+                or self.dev.find_xpath('//*[@content-desc="academy_4"]', src)
+            ):
+                return True
+            if self._in_v2_school_panel(src):
+                self.go_back()
+                time.sleep(1.2)
+                continue
+            school = self.see('school', None, src)
+            if school:
+                self.click(school[0], school[1])
+                time.sleep(1.5)
+                continue
+            self.go_back()
+            time.sleep(1.2)
+        src = self.dev.hierarchy()
+        return bool(self.see('school_map', None, src))
 
     def goto_school(self) -> str | None:
         """主页面 -> 出门 -> 宠物学园地图 -> 最高已解锁学园选课面板（兼容旧版直进面板）。
@@ -270,7 +475,12 @@ class SchoolScenario(DeviceScenario):
                     self._graduated_once = False
                     return None
                 if self.see('school_map', None, source):
-                    if self._enter_highest_academy(source):
+                    entered = (
+                        self._enter_first_pending_academy(source)
+                        if getattr(self, 'strategy', STRATEGY_REWARD) == STRATEGY_CROSS_CATALOG
+                        else self._enter_highest_academy(source)
+                    )
+                    if entered:
                         if self._screen_has_fatigue():
                             mark_fatigue('school')
                             log('检测到游戏疲劳提示"学习/打工太久"（已记录，'
@@ -420,8 +630,322 @@ class SchoolScenario(DeviceScenario):
         reward = max(rewards) if rewards else None
         return mins, completed, name, reward
 
-    def _select_course_v2(self, source=None) -> None:
+    def _v2_card_is_locked(self, screen=None, source=None) -> bool:
+        """判断当前选中的新版课程卡是否被锁定（例如需解锁隐藏职业）。"""
+        if source is not None:
+            for desc in ('去学习', '进阶学习', '学习中', '照顾一下', '去照顾一下'):
+                if self.dev.find_xpath(f'//*[@content-desc="{desc}"]', source):
+                    return False
+        if screen is None:
+            screen = self.screen()
+        h = screen.shape[0]
+        rows = ocr_texts(screen[int(h * 0.78):])
+        joined = ''.join(t.replace(' ', '') for t, *_ in rows)
+        if any(k in joined for k in ('去学习', '进阶学习', '学习中', '体力不足', '清洁不足', '照顾一下')):
+            return False
+        return any(k in joined for k in ('未解锁', '需解锁', '暂未解锁', '暂未开放', '解锁后'))
+
+    def _open_v2_grade_dropdown(self, source=None) -> list[dict]:
+        """点击黑板标题下拉按钮并解析年级/阶段列表；失败时点黑板中心重试一次。"""
+        screen = self.screen()
+        h, w = screen.shape[:2]
+        if source is None:
+            source = self.dev.hierarchy()
+        tx, ty = _find_v2_grade_dropdown_trigger(source, w, h)
+        for cx, cy in ((tx, ty), (w // 2, int(h * 0.155))):
+            self.click(cx, cy)
+            time.sleep(0.8)
+            dd_src = self.dev.hierarchy()
+            items = _parse_v2_grade_dropdown(dd_src, w, h)
+            if items:
+                return items
+        return []
+
+    def _close_v2_grade_dropdown(self) -> None:
+        """若黑板下拉弹窗仍开着，点击下方遮罩空白处关闭。"""
+        screen = self.screen()
+        h, w = screen.shape[:2]
+        src = self.dev.hierarchy()
+        if _parse_v2_grade_dropdown(src, w, h):
+            self.click(w // 2, int(h * 0.88))
+            time.sleep(0.6)
+
+    def _scan_v2_tab_for_uncompleted(
+        self,
+        tab_attr: str,
+        academy_name: str,
+        grade_idx: int,
+    ) -> tuple[bool, bool]:
+        """在当前年级切换到指定属性页签，扫描全部课程（含短课、长课与下滑行）找未结课。
+
+        返回 (是否已选中未结课开课, 本页签是否成功扫描到课程)。
+        短路优化：前排短课一旦出现未结课，切到更长时长前即停扫并直接选中，避免每节都扫完全页。
+        """
+        src = self.dev.hierarchy()
+        tab_hit = self.see(f'school_tab_{tab_attr}', None, src)
+        if not tab_hit:
+            return False, False
+        self.click(tab_hit[0], tab_hit[1])
+        time.sleep(0.85)
+
+        src = self.dev.hierarchy()
+        cards = self._v2_course_cards(src)
+        if not cards:
+            scr = self.screen()
+            mins, completed, name, rew = self._read_v2_bottom_detail(screen=scr, source=src)
+            locked = self._v2_card_is_locked(screen=scr, source=src)
+            if mins is None and not name:
+                return False, False
+            if not completed and not locked:
+                self._commit_v2_catalog_selection(
+                    academy_name, grade_idx, tab_attr,
+                    {'idx': 0, 'mins': mins, 'completed': False, 'name': name, 'reward': rew},
+                    SHORT_COURSE,
+                )
+                return True, True
+            return False, True
+
+        # 显式点第 0 张卡建立基线
+        c0x1, c0y1, c0x2, c0y2 = cards[0]
+        self.click((c0x1 + c0x2) // 2, (c0y1 + c0y2) // 2)
+        time.sleep(0.5)
+        cur_src = self.dev.hierarchy()
+        cur_scr = self.screen()
+        mins0, done0, name0, rew0 = self._read_v2_bottom_detail(screen=cur_scr, source=cur_src)
+        locked0 = self._v2_card_is_locked(screen=cur_scr, source=cur_src)
+        candidates: list[dict] = [{
+            'idx': 0, 'mins': mins0, 'completed': done0, 'locked': locked0,
+            'name': name0, 'reward': rew0, 'scrolled': False, 'bounds': cards[0],
+        }]
+        picked_key = (False, 0)
+        scrolled = False
+        seen_names = {name0} if name0 else set()
+
+        # 卡 0 本身就是未结课短课：直接选它，无需继续点后面
+        if not done0 and not locked0:
+            self._commit_v2_catalog_selection(
+                academy_name, grade_idx, tab_attr, candidates[0], SHORT_COURSE,
+            )
+            return True, True
+
+        for idx in range(1, len(cards)):
+            x1, y1, x2, y2 = cards[idx]
+            self.click((x1 + x2) // 2, (y1 + y2) // 2)
+            time.sleep(0.5)
+            picked_key = (False, idx)
+            cur_src = self.dev.hierarchy()
+            cur_scr = self.screen()
+            m, d, n, r = self._read_v2_bottom_detail(screen=cur_scr, source=cur_src)
+            lk = self._v2_card_is_locked(screen=cur_scr, source=cur_src)
+            if n:
+                seen_names.add(n)
+            cand = {
+                'idx': idx, 'mins': m, 'completed': d, 'locked': lk,
+                'name': n, 'reward': r, 'scrolled': False, 'bounds': cards[idx],
+            }
+            candidates.append(cand)
+            if not d and not lk:
+                kind = (
+                    LONG_COURSE
+                    if (m is not None and mins0 is not None and m > mins0)
+                    else SHORT_COURSE
+                )
+                self._commit_v2_catalog_selection(academy_name, grade_idx, tab_attr, cand, kind)
+                return True, True
+
+        # 首屏 6 张全结课/锁定，若满 6 张再下滑一屏查第 3 行（如紫边职业专属课）
+        if len(cards) >= 6:
+            gx1 = min(b[0] for b in cards)
+            gy1 = min(b[1] for b in cards)
+            gx2 = max(b[2] for b in cards)
+            gy2 = max(b[3] for b in cards)
+            gcx = (gx1 + gx2) // 2
+            before_scr = self.screen()
+            before_mid = tuple(t for t, _, _, _ in ocr_texts(before_scr[gy1:gy2]))
+            self.dev.drag(gcx, gy2 - 80, gcx, gy1 + 80, 0.5)
+            time.sleep(0.65)
+            after_scr = self.screen()
+            after_mid = tuple(t for t, _, _, _ in ocr_texts(after_scr[gy1:gy2]))
+            if after_mid != before_mid:
+                scrolled = True
+                cards_after = self._v2_course_cards(self.dev.hierarchy())
+                if cards_after:
+                    max_row = max(b[1] // 100 for b in cards_after)
+                    bottom_cards = [b for b in cards_after if b[1] // 100 == max_row]
+                    for offset, b in enumerate(bottom_cards):
+                        x1, y1, x2, y2 = b
+                        self.click((x1 + x2) // 2, (y1 + y2) // 2)
+                        time.sleep(0.5)
+                        extra_idx = len(cards) + offset
+                        picked_key = (True, extra_idx)
+                        cur_src = self.dev.hierarchy()
+                        cur_scr = self.screen()
+                        m, d, n, r = self._read_v2_bottom_detail(screen=cur_scr, source=cur_src)
+                        lk = self._v2_card_is_locked(screen=cur_scr, source=cur_src)
+                        if n and n in seen_names:
+                            continue
+                        if n:
+                            seen_names.add(n)
+                        cand = {
+                            'idx': extra_idx, 'mins': m, 'completed': d, 'locked': lk,
+                            'name': n, 'reward': r, 'scrolled': True, 'bounds': b,
+                        }
+                        candidates.append(cand)
+
+        best = choose_best_v2_catalog_course(candidates)
+        if not best:
+            return False, True
+
+        target_key = (bool(best.get('scrolled')), best['idx'])
+        if scrolled and not best.get('scrolled'):
+            gx1 = min(b[0] for b in cards)
+            gy1 = min(b[1] for b in cards)
+            gx2 = max(b[2] for b in cards)
+            gy2 = max(b[3] for b in cards)
+            gcx = (gx1 + gx2) // 2
+            self.dev.drag(gcx, gy1 + 80, gcx, gy2 - 80, 0.5)
+            time.sleep(0.65)
+            x1, y1, x2, y2 = best['bounds']
+            self.click((x1 + x2) // 2, (y1 + y2) // 2)
+            time.sleep(0.5)
+        elif picked_key != target_key:
+            x1, y1, x2, y2 = best['bounds']
+            self.click((x1 + x2) // 2, (y1 + y2) // 2)
+            time.sleep(0.5)
+
+        timed_mins = [c['mins'] for c in candidates if c.get('mins') is not None]
+        kind = (
+            LONG_COURSE
+            if (timed_mins and best.get('mins') is not None and best['mins'] > min(timed_mins))
+            else SHORT_COURSE
+        )
+        self._commit_v2_catalog_selection(academy_name, grade_idx, tab_attr, best, kind)
+        return True, True
+
+    def _commit_v2_catalog_selection(
+        self,
+        academy_name: str,
+        grade_idx: int,
+        tab_attr: str,
+        best: dict,
+        kind: str,
+    ) -> None:
+        """落地跨学园补图鉴的选中课程状态与体力/清洁校验。"""
+        self._stage = academy_name
+        self._session_kind = kind
+        if best.get('mins'):
+            self._detected_duration = f"{best['mins']}分钟"
+        best_label = best.get('name') or f"卡{best.get('idx', 0) + 1}"
+        rew_tag = f"，奖励+{best['reward']}" if best.get('reward') else ''
+        log(f"跨学园补图鉴选课: [{academy_name} 第{grade_idx + 1}阶 · {tab_attr}] "
+            f"{best_label}，档位 {kind}，实际时长 {self._effective_duration()}{rew_tag}")
+        set_current_school(academy_name)
+        set_current_school_duration(self._effective_duration())
+        if best.get('name'):
+            set_current_school_course(best['name'], tab_attr, kind, False)
+        self.handle_low_stat_dialog()
+
+    def _scan_v2_grade_all_tabs(self, academy_name: str, grade_idx: int) -> tuple[bool, bool]:
+        """扫描当前年级的全部属性页签（智/力/魅），返回 (是否选中未结课, 是否三页签均完整扫描)。"""
+        scanned_tabs = 0
+        for tab_attr in V2_TAB_ORDER:
+            picked, ok = self._scan_v2_tab_for_uncompleted(tab_attr, academy_name, grade_idx)
+            if picked:
+                return True, True
+            if ok:
+                scanned_tabs += 1
+        return False, scanned_tabs == len(V2_TAB_ORDER)
+
+    def _select_course_v2_cross_catalog(self, source=None) -> None:
+        """跨学园补图鉴：从初级 1 年级起按 低→高 逐学园/逐年级/逐属性补齐未结课证书。
+
+        全部已解锁学园的未结课均补完后，自动切回最高已解锁学园按「收益优先」上课。
+        """
+        done_state = load_catalog_done()
+        done_academies = set(done_state.get('done_academies', []))
+        done_grades: dict[str, set[int]] = {
+            k: set(v) for k, v in (done_state.get('done_grades') or {}).items()
+        }
+
+        if not self._stage:
+            screen = self.screen()
+            stage = self._detect_stage(ocr_texts(screen[: screen.shape[0] // 2]))
+            if stage:
+                self._stage = stage
+
+        pending_academies = [
+            (desc, name) for desc, name in ACADEMY_DESCS_ASC if name not in done_academies
+        ]
+        log(f'跨学园补图鉴: 待查学园 {[name for _, name in pending_academies]}'
+            + (f'（已完成跳过: {sorted(done_academies)}）' if done_academies else ''))
+
+        for idx_ac, (desc, academy_name) in enumerate(pending_academies):
+            if self._stage != academy_name:
+                if not self._return_to_school_map():
+                    log('跨学园补图鉴: 未能返回宠物学园地图，按当前学园兜底选课')
+                    self._select_course_v2(source=self.dev.hierarchy(), override_strategy=STRATEGY_REWARD)
+                    return
+                if not self._enter_academy_by_desc(desc, academy_name):
+                    log(f'跨学园补图鉴: 「{academy_name}」尚未解锁，结束向高学园扫描')
+                    break
+
+            dd_items = self._open_v2_grade_dropdown()
+            if not dd_items:
+                # 兼容点不开下拉框的情况：至少扫描当前年级
+                picked, _all_ok = self._scan_v2_grade_all_tabs(academy_name, 0)
+                if picked:
+                    return
+                continue
+
+            unlocked = [it for it in dd_items if not it['locked']]
+            has_locked = any(it['locked'] for it in dd_items)
+            done_set = done_grades.setdefault(academy_name, set())
+            dd_open = True
+
+            for it in unlocked:
+                g_idx = it['idx']
+                if g_idx in done_set:
+                    continue
+                if not dd_open:
+                    reopened = self._open_v2_grade_dropdown()
+                    target = next((x for x in reopened if x['idx'] == g_idx and not x['locked']), None)
+                    if not target:
+                        break
+                    it = target
+                cx, cy = it['center']
+                log(f'跨学园补图鉴: 切换到「{academy_name}」第 {g_idx + 1} 阶')
+                self.click(cx, cy)
+                time.sleep(1.1)
+                dd_open = False
+
+                picked, all_ok = self._scan_v2_grade_all_tabs(academy_name, g_idx)
+                if picked:
+                    return
+                if all_ok:
+                    done_set.add(g_idx)
+                    mark_catalog_grade_done(academy_name, g_idx)
+                    log(f'跨学园补图鉴: 「{academy_name}」第 {g_idx + 1} 阶全部可学课程已结课，记入缓存')
+
+            if dd_open:
+                self._close_v2_grade_dropdown()
+
+            if unlocked and all(it['idx'] in done_set for it in unlocked) and not has_locked:
+                done_academies.add(academy_name)
+                mark_catalog_academy_done(academy_name)
+                log(f'跨学园补图鉴: 「{academy_name}」全部年级均已结课，后续跳过该学园')
+
+        # 全部已解锁学园的未结课均已补完：切回最高已解锁学园按「收益优先」继续挂机
+        log('跨学园补图鉴: 全部已解锁学园的未结课均已补完，自动切回最高学园按「收益优先」上课')
+        if self._return_to_school_map():
+            self._enter_highest_academy()
+        self._select_course_v2(source=self.dev.hierarchy(), override_strategy=STRATEGY_REWARD)
+
+    def _select_course_v2(self, source=None, override_strategy: str | None = None) -> None:
         """新版宠物学园选课：切属性页签（智力/力量/魅力）→ 扫网格卡片（长课含下滑第 7 张隐藏职业课）按策略挑课。"""
+        strategy = override_strategy or getattr(self, 'strategy', STRATEGY_REWARD) or STRATEGY_REWARD
+        if strategy == STRATEGY_CROSS_CATALOG:
+            self._select_course_v2_cross_catalog(source)
+            return
         screen = self.screen()
         stage = self._detect_stage(ocr_texts(screen[: screen.shape[0] // 2]))
         if stage:
@@ -429,7 +953,6 @@ class SchoolScenario(DeviceScenario):
             set_current_school(stage)
         tab_attr = self.attribute
         self._session_kind = self.duration
-        strategy = getattr(self, 'strategy', STRATEGY_REWARD) or STRATEGY_REWARD
         tab_hit = self.see(f'school_tab_{tab_attr}', None, source)
         if not tab_hit:
             raise RuntimeError(f'新版宠物学园未找到「{tab_attr}」属性页签')

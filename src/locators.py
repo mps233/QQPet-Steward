@@ -141,8 +141,23 @@ LOCATORS: dict[str, dict] = {
     # 激励视频右上角关闭 X（SDK 自带 content-desc，2026-11 实测；
     # 没有该描述时由 src/ad_bonus.py 退回坐标点击）
     'ad_close': {'xpath': ['//*[@content-desc="点击退出关闭视频"]']},
-    # 奖励弹层（衣橱每日福利/广告礼包）：全屏可点节点，点任意空白处关闭
+    # 奖励弹层（衣橱每日福利/广告礼包/活动领奖）：全屏可点节点，点任意空白处关闭
     'reward_popup': {'xpath': ['//*[@content-desc="关闭奖励弹窗"]']},
+
+    # ---- 新年圆梦 · 好事发生（2027-01-01 ~ 2027-01-08 元旦限时活动）----
+    # 主页面右上角「装扮」正下方：content-desc="元旦活动"，图标文字「好事发生」
+    'newyear_event_entry': {
+        'xpath': ['//*[@content-desc="元旦活动"]'],
+        'ocr': ['好事发生'],
+    },
+    # 活动主页底部双页签（用来确认已进入活动页）
+    'newyear_event_page': {
+        'xpath': ['//*[@content-desc="新年小事"]', '//*[@content-desc="好运商城"]'],
+    },
+    # 活动主页右侧黄色竖签「签到分享」
+    'newyear_checkin_share': {'xpath': ['//*[@content-desc="签到分享"]']},
+    # 活动主页每日任务日历卡右箭头「下一个任务」
+    'newyear_next_task': {'xpath': ['//*[@content-desc="下一个任务"]']},
 
     # ---- 进行中活动卡片上的「道具」（学习/打工用道具，见 src/items.py）----
     # 出门页底部「正在学习 / 正在打工」卡片里那个 +（实测 content-desc

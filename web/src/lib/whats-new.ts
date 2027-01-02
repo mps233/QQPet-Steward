@@ -72,6 +72,14 @@ export const WHATS_NEW: readonly WhatsNewEntry[] = [
     settingsGroup: 'care',
     settingsSection: '自己',
   },
+  {
+    id: 'newyear_event',
+    since: '0.8.34',
+    title: '好事发生元旦活动：自动签到分享、每日任务优先调度、7 日限定课与 198 星币凑单自动抽奖',
+    settingsGroup: 'events',
+    settingsSection: '好事发生活动',
+    task: 'newyear_event',
+  },
 ]
 
 export interface WhatsNewState {

@@ -81,6 +81,15 @@ DEFAULTS = {
     'gift_bag.share_target': '',
     'daily_share.enabled': False,
     'daily_share.share_target': '',
+    'newyear_event.enabled': True,
+    'newyear_event.interval_seconds': 1800,
+    'newyear_event.checkin_share': True,
+    'newyear_event.share_target': '',
+    'newyear_event.claim_daily_tasks': True,
+    'newyear_event.complete_daily_tasks': True,
+    'newyear_event.auto_course': True,
+    'newyear_event.claim_milestone': True,
+    'newyear_event.auto_draw': True,
     # 学习/打工时用道具（衣橱里「使用道具可提升表现」那一栏）：默认关，
     # 道具不可再生，不该默认替用户烧掉；每次会话只用 1 个，-1 = 用完
     'items.enabled': False,
@@ -99,7 +108,7 @@ DEFAULTS = {
     'hire_friend.friend_name': '',
     'hire_friend.times_per_day': 8,
     'runner.engine': 'task_queue',
-    'tasks.order': 'daily_gift>care>gift_bag>visit>touch>pk>school>work>adventure',
+    'tasks.order': 'daily_gift>newyear_event>care>gift_bag>visit>touch>pk>school>work>adventure',
     'tasks.main_order': 'school>hire_friend>adventure>work',
     'tasks.failure_interval': 1800,
     'care.energy_threshold': 60,
@@ -168,7 +177,7 @@ def validate_field(key: str, value):
         from .progress import course_kind
         return (True, value) if course_kind(value) else (False, default)
     if key == 'school.strategy':
-        return (True, value) if value in ('收益优先', '结课图鉴优先') else (False, default)
+        return (True, value) if value in ('收益优先', '结课图鉴优先', '跨学园补图鉴') else (False, default)
     if key == 'work.duration':
         return (
             (True, value)
@@ -329,7 +338,7 @@ def validate_field(key: str, value):
             return False, default
     if key in ('employed.interval_seconds', 'hire_friend.interval_seconds',
                'care.interval_seconds', 'gift_bag.interval_seconds',
-               'friend_care.interval_seconds'):
+               'friend_care.interval_seconds', 'newyear_event.interval_seconds'):
         # 调度间隔至少 1 秒（0 会变成无间隔连续调度）
         try:
             return (True, value) if int(value) >= 1 else (False, default)
@@ -338,6 +347,10 @@ def validate_field(key: str, value):
     if key == 'notify.win_toast' or key == 'adventure.skip_bad_weather' \
             or key == 'emulator.device_spoof' or key == 'gui.mirror' \
             or key in ('career.watch', 'career.stop_study_on_unlock',
+                       'newyear_event.enabled', 'newyear_event.checkin_share',
+                       'newyear_event.claim_daily_tasks', 'newyear_event.complete_daily_tasks',
+                       'newyear_event.auto_course', 'newyear_event.claim_milestone',
+                       'newyear_event.auto_draw',
                        'notify.feishu_enabled', 'notify.telegram_enabled',
                        'notify.career_notify', 'notify.quota_done',
                        'notify.event_notify', 'notify.error_notify',

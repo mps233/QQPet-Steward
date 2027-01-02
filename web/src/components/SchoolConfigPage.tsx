@@ -79,11 +79,15 @@ export function SchoolConfigPage({
   const activeSubject: SubjectTab =
     rawAttr === '力量' || rawAttr === '魅力' ? rawAttr : '智力'
 
-  const courseName = liveSchoolCourseLabel(prog, activeSubject, duration)
+  const isCrossCatalog = strategy === '跨学园补图鉴'
+  const courseName =
+    isCrossCatalog && prog?.course
+      ? prog.course
+      : liveSchoolCourseLabel(prog, activeSubject, duration)
   const liveMatched =
     !!prog?.course &&
-    prog.course_attr === activeSubject &&
-    prog.course_kind === duration
+    (isCrossCatalog ||
+      (prog.course_attr === activeSubject && prog.course_kind === duration))
   const learnMin = td?.learn_min ?? 0
   const quotaMin = Math.max(60, studyQuota * 60)
   const effPct = td?.eff_pct ?? 100
@@ -167,15 +171,18 @@ export function SchoolConfigPage({
             <div className="oc-sec-head" style={{ marginTop: 10 }}>
               <span className="oc-sec-title">选课策略</span>
               <span className="oc-sec-note">
-                {strategy === '结课图鉴优先'
-                  ? '先刷满未结课拿证书'
-                  : '优先紫边职业专属课'}
+                {strategy === '跨学园补图鉴'
+                  ? '从初级起全属性补证书'
+                  : strategy === '结课图鉴优先'
+                    ? '先刷满当阶未结课'
+                    : '优先紫边职业专属课'}
               </span>
             </div>
-            <div className="oc-seg-grid cols-2" role="group" aria-label="选课策略">
+            <div className="oc-seg-grid cols-3" role="group" aria-label="选课策略">
               <button
                 type="button"
-                className={'oc-seg-btn' + (strategy !== '结课图鉴优先' ? ' on' : '')}
+                className={'oc-seg-btn' + (strategy !== '结课图鉴优先' && strategy !== '跨学园补图鉴' ? ' on' : '')}
+                style={{ fontSize: 12.5, padding: '4px 4px', whiteSpace: 'nowrap' }}
                 onClick={() => void onSave({ school_strategy: '收益优先' })}
               >
                 收益优先
@@ -183,15 +190,26 @@ export function SchoolConfigPage({
               <button
                 type="button"
                 className={'oc-seg-btn' + (strategy === '结课图鉴优先' ? ' on' : '')}
+                style={{ fontSize: 12.5, padding: '4px 4px', whiteSpace: 'nowrap' }}
                 onClick={() => void onSave({ school_strategy: '结课图鉴优先' })}
               >
-                结课图鉴优先
+                当阶图鉴
+              </button>
+              <button
+                type="button"
+                className={'oc-seg-btn' + (strategy === '跨学园补图鉴' ? ' on' : '')}
+                style={{ fontSize: 12.5, padding: '4px 4px', whiteSpace: 'nowrap' }}
+                onClick={() => void onSave({ school_strategy: '跨学园补图鉴' })}
+              >
+                跨学园补图鉴
               </button>
             </div>
             <div className="oc-field-tip" style={{ paddingTop: 2 }}>
-              {strategy === '结课图鉴优先'
-                ? '先把同档未结课逐门上满拿结课证书，全结课后再重修高收益课；未解锁隐藏职业自动上普通课。'
-                : '同档优先奖励最高的紫边隐藏职业专属课（收益+20%~25%）；未解锁隐藏职业自动按普通课逐门结课。'}
+              {strategy === '跨学园补图鉴'
+                ? '从初级 1 年级起由低到高跨学园/跨年级自动切换智/力/魅与长短课，逐门补全未结课证书；全补完后自动回最高学园按收益优先上课。'
+                : strategy === '结课图鉴优先'
+                  ? '先把当前阶段同档未结课逐门上满拿结课证书，全结课后再重修高收益课；未解锁隐藏职业自动上普通课。'
+                  : '同档优先奖励最高的紫边隐藏职业专属课（收益+20%~25%）；未解锁隐藏职业自动按普通课逐门结课。'}
             </div>
           </div>
 

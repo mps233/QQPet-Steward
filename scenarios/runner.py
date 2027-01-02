@@ -122,6 +122,7 @@ from scenarios.employed import EmployedScenario
 from scenarios.friend_care import FriendCareScenario, in_time_range, parse_time_range
 from scenarios.gift_bag import GiftBagScenario
 from scenarios.hire_friend import FriendHireScenario
+from scenarios.newyear_event import NewYearEventScenario
 from scenarios.pk import PKDeferred, PKScenario
 from scenarios.school import ATTRIBUTE_CHOICES, SchoolScenario
 from scenarios.touch import TouchScenario
@@ -229,6 +230,7 @@ class Runner:
         self.adventure = AdventureScenario(dev)
         self.care = CareScenario(dev)
         self.daily_gift = DailyGiftScenario(dev)
+        self.newyear_event = NewYearEventScenario(dev)
         self.visit = VisitScenario(dev)
         self.touch = TouchScenario(dev)
         self.pk = PKScenario(dev)
@@ -246,7 +248,7 @@ class Runner:
         _care_fn = self._care_for_scenario.check_and_care
         for _scen in (self.school, self.work, self.adventure, self.care,
                       self.visit, self.touch, self.pk, self.friend_care, self.gift_bag,
-                      self.daily_gift, self.hire_friend, self.employed):
+                      self.daily_gift, self.newyear_event, self.hire_friend, self.employed):
             _scen.care_fn = _care_fn
         self.recoveries = 0  # 连续异常恢复次数（成功跑完一轮清零；距上次超过 RECOVERY_RESET_AFTER 也清零）
         self.last_recovery_at = 0.0  # 上次发起恢复的 monotonic 时间
@@ -468,6 +470,19 @@ class Runner:
             return False
         self._gb_bad_range_logged = False
         return in_time_range(datetime.now().time(), start, end)
+
+    def newyear_event_due(self) -> bool:
+        """是否该巡检「好事发生」活动页：已启用、距上次巡检已过 interval_seconds 且不在失败延后期。"""
+        ny_scen = getattr(self, 'newyear_event', None)
+        ev = getattr(getattr(ny_scen, 'cfg', None), 'newyear_event', None)
+        if ny_scen is None or ev is None or not ev.enabled or self._deferred('好事发生'):
+            return False
+        last = getattr(ny_scen, 'last_run_at', None)
+        if last is not None:
+            iv = max(0, int(getattr(ev, 'interval_seconds', 1800) or 0))
+            if (datetime.now() - last).total_seconds() < iv:
+                return False
+        return True
 
     def _hire_merged_into_work(self) -> bool:
         """「雇佣好友」是否已并入打工（配了 `work.hire_name` 就是并入状态）。
@@ -981,7 +996,7 @@ class Runner:
             log(f'恢复失败: {e}')
             return False
         for scen in (self.school, self.work, self.adventure, self.care, self.visit, self.touch, self.pk,
-                     self.friend_care, self.gift_bag, self.daily_gift,
+                     self.friend_care, self.gift_bag, self.daily_gift, self.newyear_event,
                      self.hire_friend, self.employed):
             scen.dev = dev
         log('恢复完成，继续调度')
@@ -1015,7 +1030,7 @@ class Runner:
         # schedule 整体替换到各场景实例：check_interval / encourage_times /
         # main_page_checks / 金币阈值等全部热加载（设置页保存后下一轮即生效）
         for scen in (self.school, self.work, self.adventure, self.care, self.visit, self.touch, self.pk,
-                     self.friend_care, self.gift_bag, self.daily_gift,
+                     self.friend_care, self.gift_bag, self.daily_gift, self.newyear_event,
                      self.hire_friend, self.employed):
             scen.cfg.schedule = sched
             # 控制方案热加载（各场景共享同一个 dev，同步一次即全部生效；
@@ -1031,6 +1046,11 @@ class Runner:
         # 好友护理/好友雇佣配置整体替换（启用开关/时间段/好友名称/方式/次数下一轮即生效）
         self.friend_care.cfg.friend_care = cfg.friend_care
         self.gift_bag.cfg.gift_bag = cfg.gift_bag
+        self.newyear_event.cfg.newyear_event = cfg.newyear_event
+        self.newyear_event.cfg.daily_share = cfg.daily_share
+        self.newyear_event.cfg.gift_bag = cfg.gift_bag
+        self.daily_gift.cfg.daily_share = cfg.daily_share
+        self.daily_gift.cfg.gift_bag = cfg.gift_bag
         # 摸摸：每个好友摸几秒（场景 run() 每轮重新读 cfg.touch）
         self.touch.cfg.touch = cfg.touch
         self.hire_friend.cfg.hire_friend = cfg.hire_friend
@@ -1141,7 +1161,7 @@ class Runner:
             self._alert_and_exit(f'启动进入宠物页失败: {e}')
             return
         for scen in (self.school, self.work, self.adventure, self.care, self.visit, self.touch, self.pk,
-                     self.friend_care, self.gift_bag, self.daily_gift,
+                     self.friend_care, self.gift_bag, self.daily_gift, self.newyear_event,
                      self.hire_friend, self.employed):
             scen.dev = dev
         log('启动检查：已进入宠物主页面')
@@ -1426,14 +1446,14 @@ class Runner:
 # ---- 任务队列调度（engine: task_queue） ----
 
 TASK_NAMES = {'care': '护理', 'adventure': '冒险', 'visit': '踩踩', 'touch': '摸摸',
-              'pk': 'PK', 'daily_gift': '每日福利',
+              'pk': 'PK', 'daily_gift': '每日福利', 'newyear_event': '好事发生',
               'hire_friend': '雇佣好友', 'friend_care': '好友护理', 'gift_bag': '福袋',
               'school': '学习', 'work': '打工'}
 # 支线任务（异常重排期/主任务结束后可等待的任务）。
 # 注：雇佣好友属于主任务组（互斥统一调度），但失败处理仍按支线语义
 # （回主页面 + failure_interval 退避重试，不发告警不退出）
 SIDE_TASK_KEYS = ('adventure', 'visit', 'touch', 'pk', 'hire_friend', 'friend_care',
-                  'gift_bag', 'daily_gift')
+                  'gift_bag', 'daily_gift', 'newyear_event')
 # 主任务组键定义在 src/config.py 的 MAIN_TASK_KEYS（GUI 设置校验也用）
 # 没有任务可执行且没有明确等待点时的短轮询间隔（秒），顺带热加载配置
 QUEUE_POLL_INTERVAL = 30
@@ -1980,6 +2000,9 @@ class TaskQueueRunner(Runner):
             # 收尾完成（已计数），本轮继续选择下一个主任务
             if pend is self.school:
                 self._career_check_due = True  # 一节课结算完，职业哨兵检查
+                self._wake_newyear_if_daily_needed(tasks, 'school')
+            elif pend is self.work or pend is self.hire_friend:
+                self._wake_newyear_if_daily_needed(tasks, 'work')
         if self.employed_window_active():
             return None  # 被雇佣时间段内主任务不触发
         now = datetime.now()
@@ -2010,6 +2033,11 @@ class TaskQueueRunner(Runner):
                     log(f'想让路优先执行{TASK_NAMES.get(prefer, prefer)}，但它现在不可执行'
                         f'（冒险有每日时间窗与次数限制），按正常顺序调度')
                 self._clear_prefer()
+        # 好事发生活动每日任务主动完成兜底（如「累计上课 4 次」「完成 1 次出门打工」）：
+        # 在遵守学习/打工配额与金币阈值的前提下，临时把对应主任务提到 main_order 前面完成每日任务
+        ny_main = self._newyear_daily_main_choice(tasks, ctx, now)
+        if ny_main is not None:
+            return ny_main
         for key in self._main_order:
             task = tasks.get(key)
             # 跳过不可执行的任务（不在 order / 当天不可继续 / 退避未到点）；
@@ -2042,6 +2070,51 @@ class TaskQueueRunner(Runner):
                 return 'work'  # 兜底：打工当天可继续就可执行
         return None
 
+    def _newyear_daily_main_choice(self, tasks: dict, ctx: dict, now: datetime) -> str | None:
+        """若「好事发生」开启了每日任务优先完成，且当天还有未完成的打工/上课每日任务，
+        则在满足各自配额/金币阈值的前提下，临时优先调度对应主任务。"""
+        ny_scen = getattr(self, 'newyear_event', None)
+        if ny_scen is None:
+            return None
+        ev_task = tasks.get('newyear_event')
+        if ev_task is None or not ev_task.cfg.enabled:
+            return None
+        ev = getattr(getattr(ny_scen, 'cfg', None), 'newyear_event', None)
+        if ev is None or not ev.enabled or not getattr(ev, 'complete_daily_tasks', True):
+            return None
+        need_work, need_study = ny_scen.daily_task_need()
+        if need_work:
+            wt = tasks.get('work')
+            if wt is not None and self._eligible(wt, now):
+                study_s, work_s = self._ctx_durations(ctx)
+                if (not self._fatigue_skip(study_s, work_s)
+                        and not self._quota_over(work_s, self.work_quota_hours)
+                        and not self._work_over(study_s, work_s)):
+                    log('好事发生: 每日任务有未完成的打工任务，本轮优先打工')
+                    return 'work'
+        if need_study:
+            st = tasks.get('school')
+            if st is not None and self._eligible(st, now) and self._school_due(tasks, ctx):
+                log('好事发生: 每日任务有未完成的上课任务（如累计上课 4 次），本轮优先学习')
+                return 'school'
+        return None
+
+    def _wake_newyear_if_daily_needed(self, tasks: dict | None, finished_key: str) -> None:
+        """学习/打工结算后，若好事发生正等待对应每日任务完成，立即唤醒活动巡检以便及时领奖。"""
+        if not tasks:
+            return
+        ny_scen = getattr(self, 'newyear_event', None)
+        if ny_scen is None:
+            return
+        ev_task = tasks.get('newyear_event')
+        if ev_task is None or not ev_task.cfg.enabled:
+            return
+        need_work, need_study = ny_scen.daily_task_need()
+        if (finished_key == 'school' and need_study) or (finished_key == 'work' and need_work):
+            ny_scen.last_run_at = None
+            ev_task.dead = False
+            ev_task.next_at = datetime.min
+
     def _task_due(self, key: str, tasks: dict, ctx: dict) -> bool:
         """任务自身的执行条件（配额/场景时间窗/主任务组统一判定），在 _eligible 之后判定。"""
         if key in MAIN_TASK_KEYS:
@@ -2065,6 +2138,8 @@ class TaskQueueRunner(Runner):
             # 每日福利：daily 触发窗口一开就执行；场景自己判断两张卡领没领过，
             # 处理完 run() 返回 False -> 标记当天不可继续（次日跨天自动重开）
             return True
+        if key == 'newyear_event':
+            return self.newyear_event_due()
         return False
 
     # ---- 执行 ----
@@ -2130,7 +2205,7 @@ class TaskQueueRunner(Runner):
         self._write_queue_status(tasks, order)
         return True
 
-    def _pending_finish_first(self) -> str | None:
+    def _pending_finish_first(self, tasks: dict | None = None) -> str | None:
         """主任务 pending 收尾优先：已到点立即收尾返回 'finish'；
         即将到点（<= PENDING_FINISH_HORIZON）返回 'wait'（本轮不执行任务，
         交给 _sleep_until_next 睡到收尾点，避免护理/好友护理等长支线挤占收尾）；
@@ -2144,6 +2219,9 @@ class TaskQueueRunner(Runner):
             done = pend.finish_pending()
             if done and pend is self.school:
                 self._career_check_due = True  # 一节课结算完，职业哨兵检查
+                self._wake_newyear_if_daily_needed(tasks, 'school')
+            elif done and (pend is self.work or pend is self.hire_friend):
+                self._wake_newyear_if_daily_needed(tasks, 'work')
             return 'finish'
         if wait <= PENDING_FINISH_HORIZON:
             log(f"{pend.pending['desc']}: 即将在 {wait:.0f}s 后收尾，先不执行其他任务")
@@ -2158,13 +2236,19 @@ class TaskQueueRunner(Runner):
             self._run_employed_check(tasks, order, now)
             return True
         # 主任务 pending 到点/即将到点：优先收尾，别让支线把收尾挤后几十秒
-        pend_act = self._pending_finish_first()
+        pend_act = self._pending_finish_first(tasks)
         if pend_act == 'finish':
             return True
         if pend_act == 'wait':
             return False  # 本轮不执行任务 -> _sleep_until_next 睡到收尾点
         ctx: dict = {}  # 本轮循环的 点数/金币 缓存（_main_due 用）
+        ny_course_tried = False
         for key in order:
+            if (key in MAIN_TASK_KEYS and not ny_course_tried
+                    and self._newyear_course_due(tasks)):
+                ny_course_tried = True
+                if self._run_newyear_course(tasks, order):
+                    return True
             task = tasks[key]
             if not self._eligible(task, now):
                 continue
@@ -2172,7 +2256,64 @@ class TaskQueueRunner(Runner):
                 continue
             self._execute(task, tasks, now, order)
             return True
+        if not ny_course_tried and self._newyear_course_due(tasks):
+            if self._run_newyear_course(tasks, order):
+                return True
         return False
+
+    def _newyear_course_due(self, tasks: dict) -> bool:
+        """宠物主任务空闲且「好事发生」开启了自动上限定课时，是否应优先上今天的限定课。"""
+        ny_scen = getattr(self, 'newyear_event', None)
+        if ny_scen is None or self._main_pending_scen() is not None or self.employed_window_active():
+            return False
+        t = tasks.get('newyear_event')
+        if t is None or not t.cfg.enabled:
+            return False
+        ev = getattr(getattr(ny_scen, 'cfg', None), 'newyear_event', None)
+        if ev is None or not ev.enabled or not ev.auto_course:
+            return False
+        return ny_scen.has_pending_course()
+
+    def _run_newyear_course(self, tasks: dict, order: list) -> bool:
+        """优先执行一节「好事发生」7 日限定课（复用 school 场景的延时收尾与结算链路）。"""
+        if (getattr(self.care.cfg.care, 'only_before_main', False)
+                and tasks.get('care') is not None and tasks['care'].cfg.enabled):
+            log('好事发生(限定课): 准备开始主任务，按需检查一次护理')
+            self._run_care_once()
+            tasks['care'].next_at = self._success_at(tasks['care'].cfg, datetime.now())
+
+        def _wake_event(_course_name: str) -> None:
+            self.newyear_event.last_run_at = None
+            ev_task = tasks.get('newyear_event')
+            if ev_task is not None:
+                ev_task.dead = False
+                ev_task.next_at = datetime.min
+            self._career_check_due = True
+
+        self._current_task = '好事发生'
+        self._write_queue_status(tasks, order)
+        try:
+            for attempt in range(2):
+                try:
+                    return self.newyear_event.run_special_course(
+                        school_scen=self.school,
+                        on_course_finish=_wake_event,
+                    )
+                except StatBlocked as b:
+                    if attempt == 0:
+                        log(f'好事发生限定课: {b}，已护理完成，立即重试')
+                        continue
+                    log(f'好事发生限定课: 护理后仍受限（{b}），本次跳过并继续正常调度')
+                    return False
+                except AccountRestricted:
+                    raise
+                except Exception as e:  # noqa: BLE001 - 限定课异常不阻断常规主任务
+                    log(f'好事发生限定课异常（不阻断常规调度）: {e}')
+                    self._back_to_main('好事发生限定课异常后')
+                    return False
+            return False
+        finally:
+            self._current_task = None
 
     def _run_employed_check(self, tasks: dict, order: list, now: datetime) -> None:
         """被雇佣检查一轮：出门看是否被雇佣中，是则按 employed.action 召回处理。
@@ -2382,6 +2523,7 @@ class TaskQueueRunner(Runner):
             tasks['care'].next_at = self._success_at(tasks['care'].cfg, datetime.now())
         scen = {'adventure': self.adventure, 'visit': self.visit, 'touch': self.touch,
                 'pk': self.pk, 'daily_gift': self.daily_gift,
+                'newyear_event': getattr(self, 'newyear_event', None),
                 'hire_friend': self.hire_friend, 'friend_care': self.friend_care,
                 'gift_bag': self.gift_bag,
                 'school': self.school, 'work': self.work}[task.key]
@@ -2536,6 +2678,11 @@ class TaskQueueRunner(Runner):
             if hi > secs > 0:
                 return f'福袋扫描间隔未到（每 {secs // 60}~{hi // 60} 分钟随机一次）'
             return f'福袋扫描间隔未到（每 {secs // 60} 分钟一次）' if secs else '福袋扫描间隔未到'
+        if key == 'newyear_event':
+            ny_scen = getattr(self, 'newyear_event', None)
+            ev = getattr(getattr(ny_scen, 'cfg', None), 'newyear_event', None)
+            secs = int(getattr(ev, 'interval_seconds', 0) or 0)
+            return f'好事发生巡检间隔未到（每 {max(1, secs // 60)} 分钟一次）' if secs else '好事发生巡检间隔未到'
         return '按间隔巡检，未到下一次执行时间'
 
     def _write_queue_status(self, tasks: dict, order: list) -> None:
@@ -2598,6 +2745,12 @@ class TaskQueueRunner(Runner):
                     continue
             if key == 'gift_bag':
                 if not self.gift_bag.cfg.gift_bag.enabled:
+                    task_states[key] = {'state': 'disabled', 'next': ''}
+                    continue
+            if key == 'newyear_event':
+                ny_scen = getattr(self, 'newyear_event', None)
+                ev = getattr(getattr(ny_scen, 'cfg', None), 'newyear_event', None)
+                if ev is None or not ev.enabled:
                     task_states[key] = {'state': 'disabled', 'next': ''}
                     continue
             if key == 'hire_friend':
@@ -2804,6 +2957,14 @@ class TaskQueueRunner(Runner):
             due = self._gift_bag_next_at()
             rng = getattr(gb, 'time_range', '') or ''
             last = iv = None
+        elif key == 'newyear_event':
+            ny_scen = getattr(self, 'newyear_event', None)
+            ev = getattr(getattr(ny_scen, 'cfg', None), 'newyear_event', None)
+            if ny_scen is None or ev is None or not ev.enabled:
+                return None
+            last = getattr(ny_scen, 'last_run_at', None)
+            iv = max(0, int(getattr(ev, 'interval_seconds', 1800) or 0))
+            return (last + timedelta(seconds=iv)) if last is not None else None
         elif key == 'hire_friend':
             hf = self.hire_friend.cfg.hire_friend
             rng = getattr(hf, 'time_range', '') or ''
@@ -2921,7 +3082,8 @@ def run_test(name: str) -> None:
                  'adventure': AdventureScenario, 'care': CareScenario,
                  'visit': VisitScenario, 'touch': TouchScenario, 'pk': PKScenario,
                  'friend_care': FriendCareScenario, 'hire_friend': FriendHireScenario,
-                 'gift_bag': GiftBagScenario, 'daily_gift': DailyGiftScenario}
+                 'gift_bag': GiftBagScenario, 'daily_gift': DailyGiftScenario,
+                 'newyear_event': NewYearEventScenario}
     if scen_name not in scenarios or not method:
         raise ValueError(f'--test 参数无效: {name!r}，应为 coins / recover 或 school./work./adventure./care./friend_care. 开头的方法名')
     scen = scenarios[scen_name]()

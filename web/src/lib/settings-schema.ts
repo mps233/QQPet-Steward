@@ -52,11 +52,10 @@ export interface GroupDef {
 }
 
 const CARE_METHODS = ['ocr检测', '一键护理']
-const ADVENTURE_TYPES = ['附近走走', '诗和远方']
 
 /** 二级分组：id 是 `?grp=<id>` 直开用的值（旧的单页 id 有别名，见 SettingsPage） */
 export const GROUPS: Record<string, GroupDef> = {
-  /** 学习 / 打工已迁至独立 1:1 可视化配置页（SchoolConfigPage / WorkConfigPage），
+  /** 学习 / 打工 / 冒险已迁至独立 1:1 可视化配置页（SchoolConfigPage / WorkConfigPage / AdvPage），
    *  这里只保留菜单注册项与直链别名，不再重复渲染旧表单。 */
   school: {
     id: 'school',
@@ -70,19 +69,46 @@ export const GROUPS: Record<string, GroupDef> = {
     desc: '选卡策略、刷新、雇佣好友、被雇佣托管',
     sections: [],
   },
-  limits: {
-    id: 'limits',
-    title: '限额与冒险',
-    desc: '每日配额、道具用量、休眠节流、合计停止点、冒险类型',
+  adventure: {
+    id: 'adventure',
+    title: '冒险设置',
+    desc: '冒险路线、每日次数、连跑批次、开始时间与天色策略',
+    sections: [],
+  },
+  events: {
+    id: 'events',
+    title: '活动设置',
+    desc: '限时活动：好事发生签到分享、每日任务、7 日限定课、星币抽奖',
     sections: [
       {
-        title: '冒险',
+        title: '好事发生活动',
         fields: [
-          { key: 'adventure_enabled', label: '启用冒险', kind: 'bool' },
-          { key: 'adventure_times', label: '次数/天', kind: 'int', tip: '0 = 不冒险；主号策略设 999 ≈ 不限', unit: '次' },
-          { key: 'adventure_type', label: '冒险类型', kind: 'select', opts: ADVENTURE_TYPES, tip: '附近走走约 45 秒（靠连跑刷次数）/ 诗和远方约 2 小时' },
+          { key: 'newyear_event_enabled', label: '启用好事发生活动', kind: 'bool', tip: '主页面右侧「好事发生」元旦活动：自动签到分享、领元气档位与每日任务星币，并优先上 7 日限定课；活动结束后入口消失自动跳过' },
+          { key: 'newyear_event_checkin_share', label: '自动签到分享与领档位', kind: 'bool', enabledWhen: 'newyear_event_enabled', tip: '每日自动签到（+5元气）、首次分享（+5元气）并领取已解锁的金币/星币档位奖励' },
+          {
+            key: 'newyear_event_share_target',
+            label: '活动分享给谁',
+            kind: 'text',
+            enabledWhen: 'newyear_event_checkin_share',
+            presets: ['我的电脑', '@friends'],
+            placeholder: '留空自动复用每日分享或福袋的分享对象',
+            tip: '留空依次复用「每日分享」或「福袋」配置的分享对象；都未配置时只签到和领档位、跳过分享',
+          },
+          { key: 'newyear_event_claim_daily', label: '自动领每日任务星币', kind: 'bool', enabledWhen: 'newyear_event_enabled', tip: '轮播检查 4 个每日任务（打工/上课/抽奖等），完成即领星币防止 0 点过期' },
+          { key: 'newyear_event_complete_daily', label: '优先完成每日任务', kind: 'bool', enabledWhen: 'newyear_event_enabled', tip: '当日有未完成的上课/打工每日任务（如累计上课 4 次）时，在配额与金币允许下临时优先调度，完成后自动恢复原主任务顺序' },
+          { key: 'newyear_event_auto_course', label: '空闲优先上 7 日限定课', kind: 'bool', enabledWhen: 'newyear_event_enabled', tip: '宠物空闲且当天有已解锁未完成的「新年好事」30 分钟限定课时，自动直达上课（拿全属性+11与限定图鉴），下课立即领 100 星币' },
+          { key: 'newyear_event_auto_draw', label: '好运商城星币自动抽奖', kind: 'bool', enabledWhen: 'newyear_event_enabled', tip: '当日「参与 2 次抽奖」未完成且星币满 198 时，自动连抽 2 次（仅用星币、绝不消费钻石）并立即领 40 星币奖励；已完成当日抽奖任务则攒币留给明天凑 198，活动最后一天清完剩余星币' },
+          { key: 'newyear_event_claim_milestone', label: '自动领第3日好礼与圆梦礼盒', kind: 'bool', enabledWhen: 'newyear_event_enabled', tip: '自动领取第 3 天元气滤镜面饰与 7/7 绵羊抱抱帽头饰 + 50 星币礼盒' },
+          { key: 'newyear_event_interval', label: '巡检间隔', kind: 'int', unit: '秒', enabledWhen: 'newyear_event_enabled', tip: '每隔多久进活动页检查并领取刚完成的每日任务与礼盒，默认 1800 秒（30 分钟）' },
         ],
       },
+    ],
+  },
+  limits: {
+    id: 'limits',
+    title: '限额与调度',
+    desc: '每日配额、道具用量、休眠节流、合计停止点、主任务优先级',
+    sections: [
       {
         title: '今日配额',
         fields: [
@@ -162,7 +188,7 @@ export const GROUPS: Record<string, GroupDef> = {
   social: {
     id: 'social',
     title: '好友互动',
-    desc: '踩踩、摸摸、PK、福袋、每日福利',
+    desc: '每日福利、踩踩、摸摸、PK、福袋',
     sections: [
       {
         title: '每日福利',
@@ -282,17 +308,21 @@ export const GROUPS: Record<string, GroupDef> = {
   },
 }
 
-/** 一级菜单：3 个分区，共 8 个二级页（与 GROUPS 一一对应，新增手机遥控）。
- *  合并原则：同一件事的两半放一页（好友护理 → 护理、被雇佣 → 打工、职业 → 学习、
- *  福袋/踩踩/PK → 好友互动），不再为 2~3 个字段单开一页；原来的「调度」页整个删掉，
- *  它只有冒险次数与护理间隔两个重复字段。 */
+/** 一级菜单：4 个分区（核心任务 / 限额与调度 / 日常互动 / 系统）。 */
 export const MENU: { section: string; items: { id: string; title: string }[] }[] = [
   {
     section: '核心任务',
     items: [
       { id: 'school', title: '学习设置' },
       { id: 'work', title: '打工设置' },
-      { id: 'limits', title: '限额与冒险' },
+      { id: 'adventure', title: '冒险设置' },
+      { id: 'events', title: '活动设置' },
+    ],
+  },
+  {
+    section: '限额',
+    items: [
+      { id: 'limits', title: '限额与调度' },
     ],
   },
   {
@@ -312,8 +342,7 @@ export const MENU: { section: string; items: { id: string; title: string }[] }[]
   },
 ]
 
-/** 旧的二级页 id → 新分组：用户可能存过 `?tab=set&grp=quota` 这种直链。
- *  `schedule` 页已删除，落到限额页（那两个字段现在在「护理」「限额与冒险」里）。 */
+/** 旧的二级页 id → 新分组：用户可能存过 `?tab=set&grp=quota` 这种直链。 */
 export const LEGACY_GROUP_ALIASES: Record<string, string> = {
   quota: 'limits',
   fatigue: 'limits',
@@ -323,8 +352,10 @@ export const LEGACY_GROUP_ALIASES: Record<string, string> = {
   touch: 'social',
   pk: 'social',
   gift_bag: 'social',
+  newyear_event: 'events',
   employed: 'work',
   career: 'school',
+  adv: 'adventure',
   adb: 'system',
   tgbot: 'system',
 }

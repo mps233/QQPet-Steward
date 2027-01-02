@@ -762,10 +762,10 @@ def today_duration(lines: list[str], tiers=None):
 
 
 def _task_enabled_map(tasks: dict, friend_care: dict, gift_bag: dict,
-                      hire_friend: dict) -> dict:
+                      hire_friend: dict, newyear_event: dict | None = None) -> dict:
     """各任务的"配置启用状态"，等价于 runner 写队列快照时的 disabled 判定：
-    任务级 tasks.<key>.enabled + 场景级开关（好友护理/福袋/雇佣好友还有额外条件：
-    好友护理需 friend_name、雇佣好友需 times_per_day+friend_name、福袋看场景 enabled）。
+    任务级 tasks.<key>.enabled + 场景级开关（好友护理/福袋/雇佣好友/好事发生还有额外条件：
+    好友护理需 friend_name、雇佣好友需 times_per_day+friend_name、福袋/好事发生看场景 enabled）。
     供调度器停止时队列卡显示——避免用旧快照里的 disabled 状态误导。"""
     out = {}
     for k, v in (tasks or {}).items():
@@ -777,6 +777,8 @@ def _task_enabled_map(tasks: dict, friend_care: dict, gift_bag: dict,
                  and bool(str(friend_care.get('friend_name') or '').strip())
         elif k == 'gift_bag':
             ok = ok and bool(gift_bag.get('enabled', True))
+        elif k == 'newyear_event':
+            ok = ok and bool((newyear_event or {}).get('enabled', True))
         elif k == 'hire_friend':
             ok = (ok and bool(hire_friend.get('enabled', False))
                   and bool(int(hire_friend.get('times_per_day') or 0))
@@ -801,6 +803,7 @@ def config_summary() -> dict:
     care = cfg.get('care') or {}
     friend_care = cfg.get('friend_care') or {}
     gift_bag = cfg.get('gift_bag') or {}
+    newyear_event = cfg.get('newyear_event') or {}
     hire_friend = cfg.get('hire_friend') or {}
     recover = cfg.get('recover') or {}
     adb = cfg.get('adb') or {}
@@ -857,6 +860,8 @@ def config_summary() -> dict:
                  f" · 每 {(cfg.get('gift_bag') or {}).get('interval_seconds', '-')} 秒扫描"],
         ['每日福利', f"{'启用' if (tasks.get('daily_gift') or {}).get('enabled', True) else '未启用'}"
                     ' · 每天衣橱「道具」页领免费礼包 + 看广告礼包'],
+        ['好事发生', f"{'启用' if newyear_event.get('enabled', True) else '未启用'}"
+                    f" · 每 {newyear_event.get('interval_seconds', 1800)} 秒巡检（签到分享/每日任务/7日限定课）"],
         ['结算补贴', '每次打工/雇佣好友结束自动领「看视频 +N」金币补贴'
                      if (sched.get('claim_ad_bonus', True)) else '已关闭'],
         ['踩踩', f"{visit.get('times_per_day', '-')} 次/天 @ {visit.get('start_time', '')}"],
@@ -884,10 +889,12 @@ def config_summary() -> dict:
         'adventure_start': adv.get('start_time'),
         'task_order': [x.strip() for x in str(tasks.get('order') or '').split('>') if x.strip()],
         'tasks_enabled': {
-            **_task_enabled_map(tasks, friend_care, gift_bag, hire_friend),
+            **_task_enabled_map(tasks, friend_care, gift_bag, hire_friend, newyear_event),
             # 每日福利没有场景级开关，任务级 enabled 即全部；config 里没这段时
             # 按 runner 的默认值（启用）显示
             'daily_gift': bool((tasks.get('daily_gift') or {}).get('enabled', True)),
+            'newyear_event': bool((tasks.get('newyear_event') or {}).get('enabled', True))
+            and bool(newyear_event.get('enabled', True)),
         },
         'rows': rows,
     }
@@ -1567,6 +1574,18 @@ def editable_snapshot() -> dict:
         and (not task_order_keys or 'daily_gift' in task_order_keys),
         'daily_share_enabled': bool((cfg.get('daily_share') or {}).get('enabled', False)),
         'daily_share_target': str((cfg.get('daily_share') or {}).get('share_target') or ''),
+        # 新年圆梦 · 好事发生限时活动（需要 tasks.order 里有它且场景与任务双开）
+        'newyear_event_enabled': bool((tasks.get('newyear_event') or {}).get('enabled', True))
+        and bool((cfg.get('newyear_event') or {}).get('enabled', True))
+        and (not task_order_keys or 'newyear_event' in task_order_keys),
+        'newyear_event_interval': (cfg.get('newyear_event') or {}).get('interval_seconds', 1800),
+        'newyear_event_checkin_share': bool((cfg.get('newyear_event') or {}).get('checkin_share', True)),
+        'newyear_event_share_target': str((cfg.get('newyear_event') or {}).get('share_target') or ''),
+        'newyear_event_claim_daily': bool((cfg.get('newyear_event') or {}).get('claim_daily_tasks', True)),
+        'newyear_event_complete_daily': bool((cfg.get('newyear_event') or {}).get('complete_daily_tasks', True)),
+        'newyear_event_auto_course': bool((cfg.get('newyear_event') or {}).get('auto_course', True)),
+        'newyear_event_claim_milestone': bool((cfg.get('newyear_event') or {}).get('claim_milestone', True)),
+        'newyear_event_auto_draw': bool((cfg.get('newyear_event') or {}).get('auto_draw', True)),
         # 学习/打工时用道具（items 段；不属于任务队列，是场景里的动作）
         'items_enabled': bool(items_cfg.get('enabled', False)),
         'items_study_per_day': items_cfg.get('study_per_day', 1),
@@ -1711,6 +1730,7 @@ def _apply_settings(updates: dict) -> dict:
     task_scene_pairs = {
         'friend_care_enabled': ('tasks.friend_care.enabled', 'friend_care.enabled'),
         'gift_bag_enabled': ('tasks.gift_bag.enabled', 'gift_bag.enabled'),
+        'newyear_event_enabled': ('tasks.newyear_event.enabled', 'newyear_event.enabled'),
         'hire_friend_enabled': ('tasks.hire_friend.enabled', 'hire_friend.enabled'),
     }
     # 合计停止点（设置页唯一入口）：学习+打工合计满 N 小时 → 两项一起停（转冒险）。
@@ -1732,6 +1752,16 @@ def _apply_settings(updates: dict) -> dict:
         'daily_gift_enabled': ('tasks.daily_gift.enabled', 'bool'),
         'daily_share_enabled': ('daily_share.enabled', 'bool'),
         'daily_share_target': ('daily_share.share_target', 'str'),
+        # 新年圆梦 · 好事发生限时活动
+        'newyear_event_enabled': ('tasks.newyear_event.enabled', 'bool'),
+        'newyear_event_interval': ('newyear_event.interval_seconds', 'int'),
+        'newyear_event_checkin_share': ('newyear_event.checkin_share', 'bool'),
+        'newyear_event_share_target': ('newyear_event.share_target', 'str'),
+        'newyear_event_claim_daily': ('newyear_event.claim_daily_tasks', 'bool'),
+        'newyear_event_complete_daily': ('newyear_event.complete_daily_tasks', 'bool'),
+        'newyear_event_auto_course': ('newyear_event.auto_course', 'bool'),
+        'newyear_event_claim_milestone': ('newyear_event.claim_milestone', 'bool'),
+        'newyear_event_auto_draw': ('newyear_event.auto_draw', 'bool'),
         # 学习/打工时用道具（items 段）
         'items_enabled': ('items.enabled', 'bool'),
         'items_study_per_day': ('items.study_per_day', 'int'),
@@ -1866,7 +1896,8 @@ def _apply_settings(updates: dict) -> dict:
             # 自动追加。否则开关写进去了、任务却永远不调度（runner 只按 order
             # 建队列），任务列表也看不到——用户会以为开关坏了。
             append_key = {'touch_enabled': 'touch',
-                          'daily_gift_enabled': 'daily_gift'}.get(field)
+                          'daily_gift_enabled': 'daily_gift',
+                          'newyear_event_enabled': 'newyear_event'}.get(field)
             if append_key and value:
                 tasks_map = data.get('tasks')
                 if isinstance(tasks_map, dict):

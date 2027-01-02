@@ -154,11 +154,12 @@ function DashboardApp({ onLoginRequired }: { onLoginRequired: () => void }) {
   /** 0 总览 / 1 内页 / 2 二级（设置分组 · 日志子页） */
   const depthOf = (loc: { page: PageKey; grp: string | null; sub: string | null }): number =>
     loc.page === 'main' ? 0 : loc.grp || loc.sub ? 2 : 1
-  /** 设置二级里的可视化学习/打工页（含旧直链别名 career/employed） */
-  const outdoorSubOf = (p: PageKey, g: string | null): 'school' | 'work' | null => {
+  /** 设置二级里的可视化学习/打工/冒险页（含旧直链别名 career/employed/adv） */
+  const outdoorSubOf = (p: PageKey, g: string | null): 'school' | 'work' | 'adv' | null => {
     if (p !== 'set' || !g) return null
     if (g === 'school' || g === 'career') return 'school'
     if (g === 'work' || g === 'employed') return 'work'
+    if (g === 'adventure' || g === 'adv') return 'adv'
     return null
   }
   /** 引导是盖在当前视图上的一层（`?guide=1`），转场层级 +1 —— 打开 = fwd、关闭 = back，
@@ -866,6 +867,20 @@ function DashboardApp({ onLoginRequired }: { onLoginRequired: () => void }) {
           <section className="card" data-page="work">
             <WorkConfigPage
               data={d}
+              onSave={saveOne}
+              onBack={backSub}
+              onOpenSchool={() => openSub('grp', 'school')}
+              onOpenPlan={() => go('plan')}
+            />
+          </section>
+        )
+      }
+      if (outdoorSub === 'adv') {
+        return (
+          <section className="card" data-page="adv">
+            <AdvPage
+              data={d}
+              initialTab="settings"
               onSave={saveOne}
               onBack={backSub}
               onOpenSchool={() => openSub('grp', 'school')}

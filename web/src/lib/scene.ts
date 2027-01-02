@@ -14,12 +14,13 @@ export { RANDOM_KEY }
 
 /** 背景图版本号：**换图后必须 +1**。`/qp-icons/*` 走 `Cache-Control: max-age=3600`，
  *  同名覆盖时浏览器一小时内仍显示旧图（踩过：素材已更新、页面还是旧的）。
+ *  11 = 新增「云间牧歌」2027 元旦灵动背景（pack77，日间浮岛云海 + 夜间孔明灯星空循环 mp4）。
  *  10 = 新增「雪落冬青」圣诞灵动背景（pack76），「浪花泡泡鱼」（pack46）升级为灵动背景（日/夜循环 mp4）。
  *  9 = 「奇遇嘉年华」「魔女杂货铺」补上官方夜版（carnival/witchshop-night + 两个 loop.mp4）。
  *  8 = 新增「奇遇嘉年华」「魔女杂货铺」两套灵动背景（pack70 / pack71）。
  *  7 = 新增「木屋奇遇」「梦幻糖果」两套家居背景（pack73 / pack72）。
  *  6 = 新增「花田诗意」动态背景（huatian-day/night + 两个 loop.mp4）。 */
-export const BG_VER = '10'
+export const BG_VER = '11'
 
 export interface SceneInfo {
   name: string
@@ -42,6 +43,16 @@ export const SCENE_INFO: Record<string, SceneInfo> = {
   // SCENE_INFO 里，旧 localStorage 里留下的 'store' 会自动回落到「随机」，不会白屏。
   // 图片文件仍在磁盘上，随时可加回来。
   // 官方「装扮 → 背景」20 款（大体照官方页面顺序，最新上新的两套钉在最前方便找）
+  // 「云间牧歌」（pack77，2027-01 元旦「新年圆梦 · 好事发生」灵动背景，日间浮岛云海 + 夜间孔明灯星空）。
+  'home-yunjian': {
+    name: '云间牧歌',
+    file: 'yunjian-day',
+    dark: 'yunjian-night',
+    sb: '#8C98DC',
+    sbDark: '#051F6B',
+    video: 'yunjian-day-loop',
+    videoDark: 'yunjian-night-loop',
+  },
   // 「雪落冬青」（pack76，2026-12 圣诞 S 级灵动背景，日间极光 + 夜间圣诞老人满月动画）。
   'home-xueluo': {
     name: '雪落冬青',

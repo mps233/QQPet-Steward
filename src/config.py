@@ -102,7 +102,9 @@ class SchoolConfig:
     attribute: str = "力量"
     # 课时档位：短课 / 长课（各学园实际时长不同：初级 10/30、中级 20/60、高级 30/90、进修 45/135）
     duration: str = "短课"
-    # 选课策略：收益优先（同档优先紫边隐藏职业高收益课，未解锁自动选普通课） / 结课图鉴优先（先逐门刷满未结课拿结课证书）
+    # 选课策略：收益优先（同档优先紫边隐藏职业高收益课，未解锁自动选普通课） /
+    #          结课图鉴优先（先逐门刷满当前阶段同档未结课拿结课证书） /
+    #          跨学园补图鉴（从初级1年级起跨学园/跨年级/跨三属性与长短课补齐未结课证书，全满自动回最高学园收益优先）
     strategy: str = "收益优先"
     # 每天学习次数上限，0 为不限
     times_per_day: int = 0
@@ -328,6 +330,29 @@ class DailyShareConfig:
 
 
 @dataclass
+class NewYearEventConfig:
+    # 「新年圆梦 · 好事发生」元旦限时活动（2027-01-01 ~ 2027-01-08，主页面右侧「元旦活动」入口）
+    enabled: bool = True
+    # 活动巡检间隔（秒）：定时进活动页领每日任务星币/签到分享/阶段礼盒（默认 1800 秒 = 30 分钟）
+    interval_seconds: int = 1800
+    # 签到分享：每日自动签到（+5元气）+ 每日首次分享（+5元气）+ 领取已解锁的元气档位奖励
+    checkin_share: bool = True
+    # 分享对象（QQ 好友/群聊/我的电脑；留空自动依次复用 daily_share / gift_bag 分享对象）
+    share_target: str = ""
+    # 每日任务：轮播自动领取已完成的每日任务星币奖励（打工/上课/抽奖等）
+    claim_daily_tasks: bool = True
+    # 每日任务优先完成：有未完成的每日任务（如累计上课 4 次、完成 1 次打工）时，
+    # 在配额/金币允许的前提下临时优先调度对应学习/打工任务，直到当日任务全部完成
+    complete_daily_tasks: bool = True
+    # 7日限定课程：有已解锁未完成的「新年好事」限定课且宠物空闲时，优先自动去上这节 30 分钟限定课
+    auto_course: bool = True
+    # 7日小事礼盒：自动领取第 3 日好礼（元气滤镜面饰）与 7/7 圆梦礼盒（绵羊抱抱帽+50星币）
+    claim_milestone: bool = True
+    # 好运商城自动抽奖：星币 >= 99 时自动执行「99星币1抽」（仅用星币，绝不使用钻石）
+    auto_draw: bool = True
+
+
+@dataclass
 class ItemsConfig:
     """学习/打工开始时自动用道具（衣橱里「使用道具可提升表现」那一栏）。
 
@@ -372,7 +397,7 @@ class CareerConfig:
 # **friend_care 已并入 care**：护理任务每轮检查完自己之后，若好友护理到点就顺路去
 # 一趟（见 scenarios/runner.py 的 _friend_care_round）；它自己的开关/时间段/间隔/
 # 好友名都在 friend_care 段里原样保留，所以"单独开关"照旧生效。
-TASK_KEYS = ('care', 'daily_gift', 'adventure', 'visit', 'touch', 'pk', 'gift_bag',
+TASK_KEYS = ('care', 'daily_gift', 'newyear_event', 'adventure', 'visit', 'touch', 'pk', 'gift_bag',
              'school', 'work')
 # 主任务组：冒险/学习/打工互斥（共用"出门-进行中"一条线，不能同时做），
 # 由 TaskQueueRunner 按 tasks.main_order 统一调度。雇好友已并入打工，不再是独立主任务。
@@ -397,7 +422,7 @@ class TaskItemConfig:
 @dataclass
 class TasksConfig:
     # 执行顺序（> 分隔，越靠前越优先）；不在 order 里的任务不调度
-    order: str = "daily_gift>care>gift_bag>visit>touch>pk>school>work>adventure"
+    order: str = "daily_gift>newyear_event>care>gift_bag>visit>touch>pk>school>work>adventure"
     # 主任务组（冒险/学习/打工/雇佣好友，互斥）组内优先级（> 分隔，越靠前越优先）；
     # 没列出的主任务按默认顺序兜底排最后
     main_order: str = "school>hire_friend>adventure>work"
@@ -407,6 +432,8 @@ class TasksConfig:
     care: TaskItemConfig = field(default_factory=TaskItemConfig)
     # 每日福利：衣橱 → 道具 → 免费礼包 + 看广告礼包（每天一次）
     daily_gift: TaskItemConfig = field(default_factory=TaskItemConfig)
+    # 新年圆梦 · 好事发生限时活动（定时巡检领奖 + 空闲优先上 7 日限定课）
+    newyear_event: TaskItemConfig = field(default_factory=TaskItemConfig)
     adventure: TaskItemConfig = field(default_factory=TaskItemConfig)
     visit: TaskItemConfig = field(default_factory=TaskItemConfig)
     touch: TaskItemConfig = field(default_factory=TaskItemConfig)
@@ -541,6 +568,7 @@ class Config:
     friend_care: FriendCareConfig = field(default_factory=FriendCareConfig)
     gift_bag: GiftBagConfig = field(default_factory=GiftBagConfig)
     daily_share: DailyShareConfig = field(default_factory=DailyShareConfig)
+    newyear_event: NewYearEventConfig = field(default_factory=NewYearEventConfig)
     items: ItemsConfig = field(default_factory=ItemsConfig)
     hire_friend: HireFriendConfig = field(default_factory=HireFriendConfig)
     employed: EmployedConfig = field(default_factory=EmployedConfig)
@@ -661,6 +689,9 @@ def load_config(config_path: str | Path | None = None) -> Config:
         daily_share=DailyShareConfig(
             **{k: v for k, v in (raw.get("daily_share", {}) or {}).items()
                if k in DailyShareConfig.__dataclass_fields__}),
+        newyear_event=NewYearEventConfig(
+            **{k: v for k, v in (raw.get("newyear_event", {}) or {}).items()
+               if k in NewYearEventConfig.__dataclass_fields__}),
         # 只认已知字段：老 config.yaml 没有 items 段时全走默认值
         items=ItemsConfig(**{k: v for k, v in (raw.get("items", {}) or {}).items()
                              if k in ItemsConfig.__dataclass_fields__}),

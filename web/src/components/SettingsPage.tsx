@@ -795,7 +795,7 @@ export function SettingsPage({
   onOpen: (id: string) => void
   onBackSub: () => void
   onOnboarding?: () => void
-  onOpenOutdoor?: (target: 'school' | 'work') => void
+  onOpenOutdoor?: (target: 'school' | 'work' | 'adventure') => void
 }) {
   /** 开关的乐观值 + 保存锁（与 NotifyPage 同一套写法）：保存是异步的，
    *  等下一轮 `/api/data` 回来才算数的话，开关会"点一下弹回去"。
@@ -885,7 +885,7 @@ export function SettingsPage({
                         type="button"
                         key={it.id}
                         onClick={() => {
-                          if ((it.id === 'school' || it.id === 'work') && onOpenOutdoor) {
+                          if ((it.id === 'school' || it.id === 'work' || it.id === 'adventure') && onOpenOutdoor) {
                             for (const entry of fresh) wn.dismiss(entry)
                             onOpenOutdoor(it.id)
                             return

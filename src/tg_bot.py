@@ -81,7 +81,7 @@ OPTIONS: dict[str, list[str]] = {
     # （进修学院实测短课 45 分钟 / 长课 135 分钟）。旧值 10/30 分钟仍能写，
     # 但会被 course_kind() 归成长课（除 10分钟），提示里不再给这两个假选项。
     'school_duration': ['短课', '长课'],
-    'school_strategy': ['收益优先', '结课图鉴优先'],
+    'school_strategy': ['收益优先', '结课图鉴优先', '跨学园补图鉴'],
     'work_duration': ['最高单位金币', '最高工分效率', '最高单次金币',
                       '10分钟', '45分钟', '2小时', '4小时'],
     'work_refresh_mode': ['仅无目标时长', '低品质免费刷新', '免费+刷新券刷橙红', '关闭'],
@@ -142,6 +142,11 @@ LABELS: dict[str, str] = {
     'gift_bag_range': '福袋时间段',
     'gift_bag_interval': '福袋扫描间隔',
     'daily_gift_enabled': '启用每日福利',
+    'newyear_event_enabled': '启用好事发生活动',
+    'newyear_event_auto_course': '好事发生自动上限定课',
+    'newyear_event_complete_daily': '好事发生优先完成每日任务',
+    'newyear_event_auto_draw': '好事发生星币自动抽奖',
+    'newyear_event_interval': '好事发生巡检间隔',
     'items_enabled': '学习/打工用道具',
     'items_study_per_day': '每天学习用几个道具',
     'items_work_per_day': '每天打工用几个道具',

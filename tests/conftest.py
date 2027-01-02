@@ -41,6 +41,10 @@ _PATCH_MODULES = (
     'src.career_watch',
     # 摸摸的当天完成标记 runs/touch_progress.json
     'scenarios.touch',
+    # 跨学园补图鉴的已完成缓存 runs/school_catalog_done.json
+    'scenarios.school',
+    # 新年圆梦 · 好事发生活动进度 runs/newyear_event_progress.json
+    'scenarios.newyear_event',
     # runner 在模块级 by-value 导入了各进度文件常量（ADVENTURE_PROGRESS_FILE 等）；
     # 不 patch 它的话，test_task_done_consistency 会读到真实 runs/ 里的当天冒险次数
     # （调度器跑到 5 次以上时该测试就会误判、与真实进度耦合）。

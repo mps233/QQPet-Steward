@@ -268,14 +268,16 @@ export function AdvPage({
   onBack,
   onOpenSchool,
   onOpenPlan,
+  initialTab = 'record',
 }: {
   data: Data
   onSave: (patch: Record<string, unknown>) => Promise<void>
   onBack: () => void
   onOpenSchool: () => void
   onOpenPlan: () => void
+  initialTab?: AdvTab
 }) {
-  const [tab, setTab] = useState<AdvTab>('record')
+  const [tab, setTab] = useState<AdvTab>(initialTab)
   const [date, setDate] = useState('')
   const [sel, setSel] = useState<{ chart: ChartKey; k: number } | null>(null)
   const [showAll, setShowAll] = useState(true)
