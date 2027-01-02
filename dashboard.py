@@ -1574,6 +1574,12 @@ def editable_snapshot() -> dict:
         and (not task_order_keys or 'daily_gift' in task_order_keys),
         'daily_share_enabled': bool((cfg.get('daily_share') or {}).get('enabled', False)),
         'daily_share_target': str((cfg.get('daily_share') or {}).get('share_target') or ''),
+        # 全局统一分享对象（福袋双倍 / 每日分享 / 好事发生共用，设置页唯一入口）
+        'share_target': (
+            str((cfg.get('gift_bag') or {}).get('share_target') or '').strip()
+            or str((cfg.get('daily_share') or {}).get('share_target') or '').strip()
+            or str((cfg.get('newyear_event') or {}).get('share_target') or '').strip()
+        ),
         # 新年圆梦 · 好事发生限时活动（需要 tasks.order 里有它且场景与任务双开）
         'newyear_event_enabled': bool((tasks.get('newyear_event') or {}).get('enabled', True))
         and bool((cfg.get('newyear_event') or {}).get('enabled', True))
@@ -1752,6 +1758,7 @@ def _apply_settings(updates: dict) -> dict:
         'daily_gift_enabled': ('tasks.daily_gift.enabled', 'bool'),
         'daily_share_enabled': ('daily_share.enabled', 'bool'),
         'daily_share_target': ('daily_share.share_target', 'str'),
+        'share_target': ('gift_bag.share_target', 'str'),
         # 新年圆梦 · 好事发生限时活动
         'newyear_event_enabled': ('tasks.newyear_event.enabled', 'bool'),
         'newyear_event_interval': ('newyear_event.interval_seconds', 'int'),
@@ -1883,6 +1890,18 @@ def _apply_settings(updates: dict) -> dict:
             fixed = int(fixed)
             for k in stop_total_keys:
                 S.set_value(data, k, fixed)
+            applied[field] = fixed
+            continue
+        if field == 'share_target':
+            # 统一分享对象：写入主字段 gift_bag.share_target，并清掉旧版各任务单独覆盖的副本，
+            # 保证改名或清空对福袋/每日分享/好事发生全部同步生效
+            ok, fixed = S.validate_field('gift_bag.share_target', value)
+            if not ok:
+                rejected.append(f'{field}: 非法值 {value!r}')
+                continue
+            S.set_value(data, 'gift_bag.share_target', fixed)
+            S.set_value(data, 'daily_share.share_target', '')
+            S.set_value(data, 'newyear_event.share_target', '')
             applied[field] = fixed
             continue
         if kind == 'bool':

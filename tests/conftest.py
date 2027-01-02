@@ -41,6 +41,8 @@ _PATCH_MODULES = (
     'src.career_watch',
     # 摸摸的当天完成标记 runs/touch_progress.json
     'scenarios.touch',
+    # 踩踩的已核验好友缓存 runs/friends_cache.json
+    'scenarios.visit',
     # 跨学园补图鉴的已完成缓存 runs/school_catalog_done.json
     'scenarios.school',
     # 新年圆梦 · 好事发生活动进度 runs/newyear_event_progress.json

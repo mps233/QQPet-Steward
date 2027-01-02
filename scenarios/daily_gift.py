@@ -41,6 +41,7 @@ from src.qq_share import (
     find_share_reward_dismiss,
     iter_xml_nodes,
     pick_and_send_qq_share,
+    resolve_share_target,
 )
 from src.scenario import DeviceScenario, TaskDeferred
 
@@ -202,8 +203,7 @@ class DailyGiftScenario(DeviceScenario):
         ds = getattr(self.cfg, 'daily_share', None)
         if not ds or not ds.enabled:
             return
-        gb = getattr(self.cfg, 'gift_bag', None)
-        target = ((ds.share_target or '') or (gb.share_target if gb else '') or '').strip()
+        target = resolve_share_target(self.cfg, ds.share_target)
 
         w, h = self.dev.window_size()
         xml = self.dev.d.dump_hierarchy()

@@ -28,6 +28,27 @@ SHARE_CHROME_TEXTS = frozenset({
 SHARE_DIALOG_WAIT_STEPS = 6
 
 
+def resolve_share_target(cfg, *preferred: str) -> str:
+    """统一解析全局 QQ 分享对象（福袋双倍、每日分享、好事发生共用）。
+
+    新前端通过统一入口写入 `gift_bag.share_target` 并清空其余旧覆盖字段；
+    仍依次兼容历史配置中单独填在 `daily_share.share_target` / `newyear_event.share_target` 的值。
+    """
+    gb = getattr(cfg, 'gift_bag', None)
+    ds = getattr(cfg, 'daily_share', None)
+    ev = getattr(cfg, 'newyear_event', None)
+    for raw in (
+        *preferred,
+        getattr(gb, 'share_target', '') if gb else '',
+        getattr(ds, 'share_target', '') if ds else '',
+        getattr(ev, 'share_target', '') if ev else '',
+    ):
+        s = str(raw or '').strip()
+        if s:
+            return s
+    return ''
+
+
 def iter_xml_nodes(xml: str):
     """解析 hierarchy XML 的节点，产出 `(raw_node, text, desc, (x1, y1, x2, y2))`。"""
     for m in re.finditer(r'<node[^>]*>', xml):

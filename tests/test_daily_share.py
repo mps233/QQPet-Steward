@@ -240,3 +240,39 @@ def test_daily_share_direct_claim_when_already_shared():
         (540, 1845),   # 关闭每日分享弹窗
     ]
     assert backs == []
+
+
+def test_unified_share_target_syncs_and_clears(monkeypatch, tmp_path):
+    """统一「分享给谁」入口写入 gift_bag.share_target 并清理旧副本，清空时三处一起生效。"""
+    import dashboard
+    import src.settings as S
+    from src.config import Config, DailyShareConfig, GiftBagConfig, NewYearEventConfig
+    from src.qq_share import resolve_share_target
+
+    fake = {
+        'gift_bag': {'share_target': '旧福袋对象'},
+        'daily_share': {'share_target': '旧每日对象'},
+        'newyear_event': {'share_target': '旧活动对象'},
+    }
+    monkeypatch.setattr(S, 'load_raw', lambda: fake)
+    monkeypatch.setattr(S, 'save_raw', lambda d: None)
+
+    r = dashboard.apply_settings({'share_target': '  汤钒  '})
+    assert r['ok'] is True
+    assert fake['gift_bag']['share_target'] == '汤钒'
+    assert fake['daily_share']['share_target'] == ''
+    assert fake['newyear_event']['share_target'] == ''
+
+    r2 = dashboard.apply_settings({'share_target': ''})
+    assert r2['ok'] is True
+    assert fake['gift_bag']['share_target'] == ''
+    assert fake['daily_share']['share_target'] == ''
+    assert fake['newyear_event']['share_target'] == ''
+
+    # 兼容仅填在旧字段的历史配置
+    cfg_legacy = Config(
+        gift_bag=GiftBagConfig(share_target=''),
+        daily_share=DailyShareConfig(share_target='我的电脑'),
+        newyear_event=NewYearEventConfig(share_target=''),
+    )
+    assert resolve_share_target(cfg_legacy) == '我的电脑'

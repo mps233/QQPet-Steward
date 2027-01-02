@@ -64,17 +64,13 @@ from src.config import PROJECT_ROOT
 FRIENDS_CACHE_FILE = PROJECT_ROOT / 'runs' / 'friends_cache.json'
 
 
-def save_friends_cache(names: list[str]) -> None:
-    """把累积好友名单写入缓存（供仪表盘下拉选择）。
+def save_friends_cache(names: list[str], *, replace: bool = False) -> None:
+    """把**已核验的真实好友**写入缓存（供仪表盘下拉/分享快捷选择）。
 
-    数据源是好友列表控件的 content-desc（形如 "好友 墨瞳"）—— 这是游戏给的
-    原生描述，不是 OCR 结果，所以准确。**只收带 "好友 " 前缀的项**：
-    调用方传的是累积名单，但保险起见仍做前缀校验，避免把其它 content-desc
-    混进来（如"当前可见好友"之类的日志文本、纯符号昵称）。
-
-    保留结构：
-      {"names": [...], "updated": "...", "source": "friend_list_content_desc"}
-    source 标注数据来源，便于前端说明"这是主人昵称，不是宠物名"。
+    数据源是好友列表控件的 content-desc（形如 "好友 墨瞳"），且调用方只在
+    `not is_non_friend_page()` 核验通过后写入（排除 PK / 列表末尾的系统推荐路人）。
+    旧版缓存未带 `verified: true` 标记（可能混入了历史 PK 路人），首次写入会自动清空重建；
+    当踩踩扫到首个非好友分界点时传 `replace=True`，用完整真实好友列表覆盖旧缓存。
     """
     import json as _json
     clean: list[str] = []
@@ -85,30 +81,35 @@ def save_friends_cache(names: list[str]) -> None:
         n = n[3:].strip()
         if not n or len(n) > 24:
             continue
-        # 至少含一个字母/数字/汉字（过滤纯符号）
-        if not any(ch.isalnum() or '\u4e00' <= ch <= '\u9fff' for ch in n):
+        # 至少含一个可见字母/数字/汉字（过滤纯符号及韩文空白占位符 U+3164 等）
+        if not any((ch.isalnum() or '\u4e00' <= ch <= '\u9fff') and ch not in ('\u3164', '\u115f', '\u1160')
+                   for ch in n):
             continue
         if n not in clean:
             clean.append(n)
-    if not clean:
+    if not clean and not replace:
         return
     try:
         FRIENDS_CACHE_FILE.parent.mkdir(parents=True, exist_ok=True)
         old: list[str] = []
-        if FRIENDS_CACHE_FILE.exists():
+        if not replace and FRIENDS_CACHE_FILE.exists():
             try:
-                old = _json.loads(FRIENDS_CACHE_FILE.read_text('utf-8')).get('names') or []
+                raw_obj = _json.loads(FRIENDS_CACHE_FILE.read_text('utf-8'))
+                if isinstance(raw_obj, dict) and raw_obj.get('verified') is True:
+                    old = raw_obj.get('names') or []
             except Exception:  # noqa: BLE001
                 old = []
-        merged = list(old)
-        for n in clean:
-            if n not in merged:
-                merged.append(n)
+        merged = list(clean) if replace else list(old)
+        if not replace:
+            for n in clean:
+                if n not in merged:
+                    merged.append(n)
         # 原子写（见 docs/review/07-进程间契约.md B 节）
         write_json(FRIENDS_CACHE_FILE, {
             'names': merged,
+            'verified': True,
             'source': 'friend_list_content_desc',
-            'note': '好友列表的主人昵称（非宠物名）；宠物名请在设置页手动输入',
+            'note': '已核验的好友列表主人昵称（排除系统推荐非好友；宠物名请在设置页手动输入）',
             'updated': datetime.now().strftime('%Y-%m-%d %H:%M:%S'),
         }, indent=1)
     except OSError as e:
@@ -189,10 +190,11 @@ class VisitScenario(DeviceScenario):
         return items
 
     def _accumulate_friends(self) -> list[tuple[str, int, int]]:
-        """抓取当前可见好友并追加进累积名单（不删除滚出屏幕的项），返回可见项。
+        """抓取当前可见好友并追加进本轮累积名单（不删除滚出屏幕的项），返回可见项。
 
-        同时把名单持久化到 runs/friends_cache.json，供仪表盘下拉选择
-        （避免手输好友名 —— OCR/输入都容易错）。
+        注意：底部轮播卡片会把后面的「系统推荐非好友」也提前渲染出来，所以这里**不直接**
+        写入 `runs/friends_cache.json`，只由 `next_friend()` / `_visit_all()` 在
+        `not is_non_friend_page()` 核验通过后才持久化，避免 PK 路人污染好友名单。
         """
         visible = self._friend_items()
         new = [desc for desc, _, _ in visible if desc and desc not in self._friends]
@@ -201,8 +203,6 @@ class VisitScenario(DeviceScenario):
         log(f'累积好友名单({len(self._friends)}): '
             + (', '.join(self._friends) or '无')
             + (f'（新增: {", ".join(new)}）' if new else ''))
-        if new:
-            save_friends_cache(self._friends)
         return visible
 
     def is_non_friend_page(self, screen=None) -> bool:
@@ -259,12 +259,14 @@ class VisitScenario(DeviceScenario):
                     log(f'进入非好友/系统推荐页: {target}（PK 允许打非好友，继续）')
                     return True
                 # 踩踩：好友都排在前面，此后的都是系统推荐（每天不同）
-                # → 截断名单（不累积）并结束，避免"名单永远累积不完"
+                # → 截断名单（不累积）并用完整核验名单覆盖缓存，自动清除旧路人/已删好友
                 self._friends = self._friends[:self._friend_index]
+                save_friends_cache(self._friends, replace=True)
                 self._friends_exhausted = True
                 log(f'遇到非好友/系统推荐（右上角"加好友"）：{target}，'
                     '后面的都是系统推荐（每天不同），停止切换')
                 return False
+        save_friends_cache([target])
         return True
 
     def close(self) -> None:
@@ -296,6 +298,9 @@ class VisitScenario(DeviceScenario):
                 log('好友列表第一个就是非好友（系统推荐），没有可访问的好友')
                 self._friends_exhausted = True
                 return done
+        self._accumulate_friends()
+        if self._friends:
+            save_friends_cache([self._friends[0]])
         exp_today, exp_done, exp_history = load_exp_daily(quiet=True)
         while True:
             if not max_times or done < max_times:

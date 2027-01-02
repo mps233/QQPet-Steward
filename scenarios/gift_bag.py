@@ -43,6 +43,7 @@ from src.ocr import ocr_texts
 from src.qq_share import (
     exit_share_picker,
     find_confirm_send,
+    resolve_share_target,
     find_recipient,
     find_return_to_pet,
     find_search_box,
@@ -155,7 +156,7 @@ class GiftBagScenario(VisitScenario):
         except Exception as e:  # noqa: BLE001 - 缺图标只影响"按需挑好友"，退回逐家遍历
             self._tpl_friend_bag = self._tpl_friend_other = None
             log(f'福袋: 好友列表图标模板缺失（{e}），退回逐家遍历')
-        share_desc = (f'，分享双倍：开（对象：{gb.share_target.strip() or "未设置"}）'
+        share_desc = (f'，分享双倍：开（对象：{resolve_share_target(self.cfg) or "未设置"}）'
                       if gb.share_double else '')
         log(f'福袋: {"启用" if gb.enabled else "未启用"}，时间段 {gb.time_range}，'
             f'扫描间隔 {gb.interval_seconds} 秒{share_desc}')
@@ -522,9 +523,9 @@ class GiftBagScenario(VisitScenario):
         if status != 'ready' or btn is None:
             return False
 
-        target = (self.cfg.gift_bag.share_target or '').strip()
+        target = resolve_share_target(self.cfg)
         if not target:
-            log('福袋: 已开「分享领双倍」但未配置分享对象（gift_bag.share_target），跳过分享')
+            log('福袋: 已开「分享领双倍」但未配置分享对象，跳过分享')
             return False
 
         log(f'福袋: 点击「分享金币翻倍」({btn[0]}, {btn[1]})，准备分享给「{target}」')

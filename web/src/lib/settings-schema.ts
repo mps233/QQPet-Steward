@@ -84,16 +84,7 @@ export const GROUPS: Record<string, GroupDef> = {
         title: '好事发生活动',
         fields: [
           { key: 'newyear_event_enabled', label: '启用好事发生活动', kind: 'bool', tip: '主页面右侧「好事发生」元旦活动：自动签到分享、领元气档位与每日任务星币，并优先上 7 日限定课；活动结束后入口消失自动跳过' },
-          { key: 'newyear_event_checkin_share', label: '自动签到分享与领档位', kind: 'bool', enabledWhen: 'newyear_event_enabled', tip: '每日自动签到（+5元气）、首次分享（+5元气）并领取已解锁的金币/星币档位奖励' },
-          {
-            key: 'newyear_event_share_target',
-            label: '活动分享给谁',
-            kind: 'text',
-            enabledWhen: 'newyear_event_checkin_share',
-            presets: ['我的电脑', '@friends'],
-            placeholder: '留空自动复用每日分享或福袋的分享对象',
-            tip: '留空依次复用「每日分享」或「福袋」配置的分享对象；都未配置时只签到和领档位、跳过分享',
-          },
+          { key: 'newyear_event_checkin_share', label: '自动签到分享与领档位', kind: 'bool', enabledWhen: 'newyear_event_enabled', tip: '每日自动签到（+5元气）、首次分享（+5元气）并领取已解锁的金币/星币档位奖励；分享对象统一在「好友互动 → 分享对象」配置' },
           { key: 'newyear_event_claim_daily', label: '自动领每日任务星币', kind: 'bool', enabledWhen: 'newyear_event_enabled', tip: '轮播检查 4 个每日任务（打工/上课/抽奖等），完成即领星币防止 0 点过期' },
           { key: 'newyear_event_complete_daily', label: '优先完成每日任务', kind: 'bool', enabledWhen: 'newyear_event_enabled', tip: '当日有未完成的上课/打工每日任务（如累计上课 4 次）时，在配额与金币允许下临时优先调度，完成后自动恢复原主任务顺序' },
           { key: 'newyear_event_auto_course', label: '空闲优先上 7 日限定课', kind: 'bool', enabledWhen: 'newyear_event_enabled', tip: '宠物空闲且当天有已解锁未完成的「新年好事」30 分钟限定课时，自动直达上课（拿全属性+11与限定图鉴），下课立即领 100 星币' },
@@ -188,22 +179,26 @@ export const GROUPS: Record<string, GroupDef> = {
   social: {
     id: 'social',
     title: '好友互动',
-    desc: '每日福利、踩踩、摸摸、PK、福袋',
+    desc: '分享对象、每日福利、踩踩、摸摸、PK、福袋',
     sections: [
+      {
+        title: '分享对象',
+        fields: [
+          {
+            key: 'share_target',
+            label: '分享给谁',
+            kind: 'text',
+            presets: ['我的电脑', '@friends'],
+            placeholder: '点下方快捷选择，或输入 QQ 好友备注 / 群聊名',
+            tip: '全局共用：福袋分享领双倍、每日分享领金币、好事发生活动签到分享统一发给这个对象；留空不分享，找不到目标会自动取消、绝不乱发',
+          },
+        ],
+      },
       {
         title: '每日福利',
         fields: [
           { key: 'daily_gift_enabled', label: '每天领衣橱道具', kind: 'bool', tip: '主页面右上角「装扮」→「道具」：领每日福利（免费），并看广告领「看广告礼包」（每天各一次）' },
-          { key: 'daily_share_enabled', label: '每日分享领金币', kind: 'bool', enabledWhen: 'daily_gift_enabled', tip: '主页面左侧第 2 个橙色纸飞机「分享」按钮：每天自动分享给指定对象并领取金币奖励（已领过自动跳过，并入「每日福利」每天执行一次）' },
-          {
-            key: 'daily_share_target',
-            label: '每日分享给谁',
-            kind: 'text',
-            enabledWhen: 'daily_share_enabled',
-            presets: ['我的电脑', '@friends'],
-            placeholder: '留空则复用福袋分享对象，或点下方快捷选择',
-            tip: '留空自动复用下方「福袋」选好的分享对象；也可单独指定「我的电脑」、好友或群聊名，找不到目标会自动取消、绝不乱发',
-          },
+          { key: 'daily_share_enabled', label: '每日分享领金币', kind: 'bool', enabledWhen: 'daily_gift_enabled', tip: '主页面左侧第 2 个橙色纸飞机「分享」按钮：每天自动分享并领取金币奖励（已领过自动跳过）；分享对象统一在上方「分享对象」配置' },
           { key: 'claim_ad_bonus', label: '结算看广告领奖励', kind: 'bool', tip: '学习/打工/被雇佣召回进入结算页时，顺手看广告领额外奖励（新版学习「广告任务 · 高钙奶」、打工「广告任务 · 金币」及旧版补贴）' },
         ],
       },
@@ -237,16 +232,7 @@ export const GROUPS: Record<string, GroupDef> = {
         title: '福袋',
         fields: [
           { key: 'gift_bag_enabled', label: '启用福袋', kind: 'bool', tip: '自己家和好友家的福袋都会扫；有可领的才进好友家' },
-          { key: 'gift_bag_share_double', label: '分享领双倍', kind: 'bool', tip: '领完福袋弹出「分享金币翻倍」时，自动分享给下方选中的对象拿双倍金币' },
-          {
-            key: 'gift_bag_share_target',
-            label: '分享给谁',
-            kind: 'text',
-            enabledWhen: 'gift_bag_share_double',
-            presets: ['我的电脑', '@friends'],
-            placeholder: '点下方快捷选择，或输入 QQ 好友备注 / 群聊名',
-            tip: '可一键选「我的电脑」或好友，也可手输任意 QQ 好友备注/群聊名；留空不分享，找不到目标会自动取消、绝不乱发',
-          },
+          { key: 'gift_bag_share_double', label: '分享领双倍', kind: 'bool', tip: '领完福袋弹出「分享金币翻倍」时自动分享拿双倍金币；分享对象统一在上方「分享对象」配置' },
           { key: 'gift_bag_range', label: '时间段', kind: 'text', placeholder: '00:00-00:00', tip: 'HH:MM-HH:MM；起止相同 = 全天' },
           { key: 'gift_bag_interval', label: '扫描间隔', kind: 'int', unit: '秒', tip: '福袋 24 小时不领会过期，建议保持默认的半小时（也可当随机范围下限）' },
           { key: 'gift_bag_interval_max', label: '间隔随机上限', kind: 'int', unit: '秒', tip: '0 = 固定间隔；填大于扫描间隔的值（如 2400），每次在最小~最大范围内随机取下一次扫描时间' },

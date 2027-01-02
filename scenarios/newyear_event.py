@@ -49,6 +49,7 @@ from src.qq_share import (
     find_share_reward_dismiss,
     iter_xml_nodes,
     pick_and_send_qq_share,
+    resolve_share_target,
 )
 from src.scenario import DeviceScenario, StatBlocked
 
@@ -573,19 +574,9 @@ class NewYearEventScenario(DeviceScenario):
         return getattr(self.cfg, 'newyear_event', None)
 
     def _resolve_share_target(self) -> str:
-        """分享对象优先级：newyear_event.share_target > daily_share > gift_bag。"""
+        """统一解析分享对象（优先兼容旧字段，默认走全局分享对象）。"""
         ev = self._event_cfg()
-        ds = getattr(self.cfg, 'daily_share', None)
-        gb = getattr(self.cfg, 'gift_bag', None)
-        for cand in (
-            getattr(ev, 'share_target', '') if ev else '',
-            getattr(ds, 'share_target', '') if ds else '',
-            getattr(gb, 'share_target', '') if gb else '',
-        ):
-            s = (cand or '').strip()
-            if s:
-                return s
-        return ''
+        return resolve_share_target(self.cfg, getattr(ev, 'share_target', '') if ev else '')
 
     def _dismiss_reward_popup(self, wait_seconds: float = REWARD_WAIT) -> bool:
         """等待并关闭「恭喜获得」全屏奖励遮罩，返回是否关闭过。"""
